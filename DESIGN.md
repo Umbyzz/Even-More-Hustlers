@@ -87,6 +87,12 @@ instead of rewriting it:
   fixes the MultiHustle "grab hits a non-target" class of bugs.
 - projectiles: the own-team check uses team instead of `id`
 
+**Manual targeting.** Homing projectiles and teleport moves aim at
+`opponent`, so letting a player pick their target (instead of nearest enemy)
+redirects those moves for free. UI: a target picker next to the move panel.
+The pick is sent with the action data so replays and online stay in sync.
+Umby will collect example characters/moves to test with.
+
 **Turns.** When any fighter becomes actionable, every fighter gets a turn,
 using vanilla's own rule: the others either act, or get marked
 `busy_interrupt` and keep doing what they were doing.
@@ -127,6 +133,10 @@ brace, initiative, and P1/P2 ActionButtons).
   cross-team clashes involving P3/P4 objects are one-sided.
 - Combo counters/resets still follow vanilla's P1-P2 logic.
 - Replays saved from a 2v2 match will play wrong for people without the mod.
+- **Mod characters that look up their own UI by player number crash as
+  P3/P4.** Example: Captain asks for `/root/Main/%P3ActionButtons`, which
+  doesn't exist yet. Fix: P3/P4 get real ActionButtons panels and
+  `game.get_player(3/4)` works (milestone 3).
 - No HUD for P3/P4 yet. The dev overlay (top-left) shows their HP.
 
 ## Milestones
