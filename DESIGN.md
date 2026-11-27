@@ -12,6 +12,11 @@ We read it to understand the game. We only ship our own scripts that extend it.
   replacement `.pck`.
 - Never touch `Network.gd`. ModLoader blocks extending it on purpose, and vanilla
   online play stays untouched.
+- **Client-side flag.** `_metadata` has `client_side: true`, so the game
+  doesn't require opponents to have the mod for normal online play. EMH never
+  activates in online or spectated matches, and the hooks repair is skipped
+  there too. When online 2v2 lands, our own lobby flow has to check that
+  every player in the match has a matching EMH version.
 - **Version lock.** `ModMain.TESTED_VERSIONS` keeps the mod off on any game
   version we haven't tested.
 - Must work alongside big mod lists. Test with Umby's ~190 mods, and with only
