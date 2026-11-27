@@ -2,21 +2,26 @@ extends Node
 
 # Even More Hustlers — entry point. ModLoader calls _init(modLoader) once at boot.
 #
-# Load order: priority -1000 in _metadata makes us load before other mods.
-# That matters because any mod that extends main.gd makes Godot preload
-# Game.tscn, which locks in whatever GameHooks.gd / game.gd scripts exist at
-# that moment. If we install our extensions after that, the live match never
-# sees them. Install order inside this file matters for the same reason:
-# game-side scripts first, main.gd last.
+# Load order: priority -1000 in _metadata makes us load early, but some mods
+# load even earlier and make Godot preload Game.tscn, which freezes an old copy
+# of GameHooks.gd into the match scene. _on_node_added repairs that per match.
 #
 # Version lock: the mod only switches itself on for game versions we've tested.
+#
+# Dev controls (until we have real UI):
+#   F8  toggles 2v2 for the next singleplayer match.
 
 const MOD_NAME = "EvenMoreHustlers"
-const MOD_VERSION = "0.1.3"
+const MOD_VERSION = "0.2.0"
 const TESTED_VERSIONS = ["1.10.0"]
+const TOGGLE_KEY = KEY_F8
 
+# "off" = vanilla 1v1, "teams" = 2v2
+var mode = "off"
 var enabled = false
+
 var _checked_hooks = false
+var _overlay_label = null
 
 
 func _init(modLoader):
@@ -37,13 +42,60 @@ func _ready():
 	if not enabled:
 		return
 	get_tree().connect("node_added", self, "_on_node_added")
+	_build_overlay()
 
 
-# Hooks repair. Some mods make Godot preload Game.tscn before we've installed
-# our extensions, which freezes an old copy of GameHooks.gd into the match
-# scene. res://GameHooks.gd itself always points at the newest chain (vanilla +
-# every mod's extension, ours included), so when a match's Hooks node enters
-# the tree we swap it onto that chain before the match touches it. This also
+func _input(event):
+	if not enabled:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.scancode == TOGGLE_KEY:
+		mode = "off" if mode == "teams" else "teams"
+		_log("mode -> %s (applies to the next singleplayer match)" % mode)
+
+
+func is_teams_mode():
+	return enabled and mode == "teams"
+
+
+# --- overlay ---
+
+func _build_overlay():
+	var layer = CanvasLayer.new()
+	layer.layer = 128
+	layer.name = "EMHOverlay"
+	add_child(layer)
+	_overlay_label = Label.new()
+	_overlay_label.rect_position = Vector2(4, 2)
+	_overlay_label.add_color_override("font_color_shadow", Color(0, 0, 0, 0.8))
+	_overlay_label.add_constant_override("shadow_offset_x", 1)
+	_overlay_label.add_constant_override("shadow_offset_y", 1)
+	layer.add_child(_overlay_label)
+
+
+func _process(_delta):
+	if _overlay_label == null:
+		return
+	var text = ""
+	if mode == "teams":
+		text = "EMH: 2v2 ON (F8)"
+		_overlay_label.add_color_override("font_color", Color("8ad0ff"))
+	else:
+		text = "EMH: 1v1 (F8 = 2v2)"
+		_overlay_label.add_color_override("font_color", Color(1, 1, 1, 0.45))
+	var game = Global.current_game
+	if is_instance_valid(game) and game.objs_map is Dictionary and game.objs_map.has("P3"):
+		for n in [3, 4]:
+			var f = game.objs_map.get("P%d" % n)
+			if is_instance_valid(f):
+				text += "\nP%d  HP %d" % [n, f.hp]
+	_overlay_label.text = text
+
+
+# --- hooks repair ---
+
+# res://GameHooks.gd always points at the newest chain (vanilla + every mod's
+# extension, ours included). When a match's Hooks node enters the tree on a
+# stale copy, swap it onto that chain before the match touches it. This also
 # fixes it for every other mod that extends GameHooks.gd.
 func _on_node_added(node):
 	if node.name != "Hooks":

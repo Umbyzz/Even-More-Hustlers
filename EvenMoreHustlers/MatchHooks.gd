@@ -1,25 +1,279 @@
 extends "res://GameHooks.gd"
 
-# Hooks into the match loop. For now this only proves the mod is wired in:
-# it logs when a real (non-ghost) match starts and ends. Multi-fighter logic lands here
-# and in the game.gd extension next.
+# Match-level logic for Even More Hustlers. Runs inside every Game instance:
+# the real match, ghost (prediction) games and replay resims. Everything here
+# has to be deterministic.
+#
+# Milestone 2 ("4 on screen"):
+# - P3 and P4 spawn as teammates of P1 and P2 (teams: 1,3 vs 2,4), copying
+#   P1's and P2's characters.
+# - They're dummies: they never pause the game for a turn, but they tick,
+#   take hits from enemies and pass through teammates.
+# - p1/p2 stay the "primary" fighters, so vanilla and mod code that only knows
+#   p1/p2 keeps working.
+#
+# Hit resolution reuses vanilla: for every enemy pair that includes P3 or P4
+# we call game.apply_hitboxes([a, b]) ourselves, right before vanilla resolves
+# the P1-P2 pair. Hitboxes remember who they've hit (hit_objects), so running
+# the projectile loop more than once per tick doesn't double-hit anyone.
 
 # Marker so ModMain's self-check can tell this script is the live one.
 var emh_live = true
 
+const SPAWN_SPACING = 64
+const COLORS = {
+	3: Color("8ad0ff"),  # team 1 (with P1's purple): cool tones
+	4: Color("ffb36b"),  # team 2 (with P2's red): warm tones
+}
+
+var emh_active = false
+var fighters = []   # every fighter, index = id - 1
+var extras = []     # the ones vanilla doesn't know about (P3, P4)
+var teams = []      # team number per fighter, index = id - 1
+var _extra_pairs = []
+var _in_pair = false
+var _ghost_synced = false
+
+
+# --- lifecycle ---
 
 func game_started(match_data):
 	.game_started(match_data)
-	if game == null or game.is_ghost:
+	if game == null:
 		return
-	print("[EMH] match started: %s vs %s" % [_char_name(match_data, 1), _char_name(match_data, 2)])
+
+	# Only the real match decides whether 2v2 is on. Ghosts, undo resims and
+	# replays read it back from match_data so they always match the original.
+	var fresh_match = (not game.is_ghost and game.singleplayer
+			and not ReplayManager.playback and not match_data.has("replay"))
+	if fresh_match:
+		var emh = _emh()
+		if emh != null and emh.is_teams_mode():
+			match_data["emh"] = {"version": 1, "mode": "teams", "teams": [1, 2, 1, 2]}
+		else:
+			match_data.erase("emh")
+
+	if match_data.has("emh"):
+		_setup(match_data)
+
+	if not game.is_ghost and not ReplayManager.resimulating:
+		print("[EMH] match started: %s vs %s%s" % [
+			_char_name(match_data, 1), _char_name(match_data, 2),
+			" (2v2)" if emh_active else ""])
 
 
 func game_ended(winner):
 	.game_ended(winner)
-	if game == null or game.is_ghost:
+	if game == null or game.is_ghost or ReplayManager.resimulating:
 		return
 	print("[EMH] match ended, winner: %s" % str(winner))
+
+
+# --- setup ---
+
+func _setup(match_data):
+	var emh_data = match_data["emh"]
+	teams = []
+	for t in emh_data.get("teams", [1, 2, 1, 2]):
+		teams.append(int(t))
+
+	var p3 = _spawn_fighter(3, _char_name(match_data, 1), match_data)
+	var p4 = _spawn_fighter(4, _char_name(match_data, 2), match_data)
+	if p3 == null or p4 == null:
+		print("[EMH] couldn't spawn P3/P4, staying 1v1")
+		return
+
+	var height = 0
+	if match_data.has("char_height"):
+		height = -int(match_data.char_height)
+	var distance = int(game.char_distance)
+	p3.set_pos(-distance - SPAWN_SPACING, height)
+	p4.set_pos(distance + SPAWN_SPACING, height)
+	p3.opponent = game.p2
+	p4.opponent = game.p1
+	p4.set_facing(-1)
+	p3.update_data()
+	p4.update_data()
+
+	fighters = [game.p1, game.p2, p3, p4]
+	extras = [p3, p4]
+	_extra_pairs = []
+	for i in range(fighters.size()):
+		for j in range(i + 1, fighters.size()):
+			var a = fighters[i]
+			var b = fighters[j]
+			if (a in extras or b in extras) and _team(a) != _team(b):
+				_extra_pairs.append([a, b])
+
+	# Replay tracks for the new fighters, so recording and playback don't
+	# trip over missing ids.
+	for n in [3, 4]:
+		if not ReplayManager.frames.has(n):
+			ReplayManager.frames[n] = {}
+
+	emh_active = true
+
+
+# Mirrors how vanilla start_game sets up p1/p2, for one extra fighter.
+func _spawn_fighter(n, char_name, match_data):
+	if not Global.name_paths.has(char_name):
+		return null
+	var f = load(Global.name_paths[char_name]).instance()
+	f.connect("parried", game, "on_parry", [f])
+	f.connect("clashed", game, "on_clash")
+	f.connect("blocked_melee_attack", game, "on_block", [f])
+	f.connect("action_selected", game, "on_player_acted", [f])
+	f.connect("predicted", game, "on_prediction", [f])
+	f.has_ceiling = game.has_ceiling
+	f.ceiling_height = game.ceiling_height
+	f.name = "P%d" % n
+
+	# Vanilla seeds p1 with seed and p2 with seed + 1, so we continue the pattern.
+	var rng_seed = hash(match_data.seed + (n - 1))
+	f.logic_rng = BetterRng.new()
+	f.logic_rng_static = BetterRng.new()
+	f.logic_rng.seed = rng_seed
+	f.logic_rng_seed = rng_seed
+	f.logic_rng_static.seed = rng_seed
+	f.logic_rng_static_seed = rng_seed
+
+	f.id = n
+	f.is_ghost = game.is_ghost
+	f.set_gravity_modifier(game.global_gravity_modifier)
+	for value in match_data:
+		if f.get(value) != null:
+			f.set(value, match_data[value])
+	f.dummy = true
+
+	game.get_node("Players").add_child(f)
+	f.set_color(COLORS[n])
+	f.init()
+	f._fire_init_hook()
+	f.gravity_enabled = game.gravity_enabled
+
+	f.connect("undo", game, "set", ["undoing", true])
+	f.connect("super_started", game, "_on_super_started", [f])
+	f.connect("global_hitlag", game, "on_global_hitlag")
+	game.connect_signals(f)
+	game.objs_map[f.name] = f
+	f.objs_map = game.objs_map
+	f.stage_width = game.stage_width
+	return f
+
+
+# --- per tick ---
+
+func pre_tick():
+	.pre_tick()
+	if not emh_active or not game.is_ghost or _ghost_synced:
+		return
+	# Vanilla copy_to only copies p1/p2 into a fresh ghost game. The first time
+	# the ghost ticks after that copy, bring P3/P4 over from the real match too.
+	if game.current_tick < 0:
+		return
+	_ghost_synced = true
+	var real = Global.current_game
+	if not is_instance_valid(real) or real == game:
+		return
+	for n in [3, 4]:
+		var key = "P%d" % n
+		var rf = real.objs_map.get(key)
+		var gf = game.objs_map.get(key)
+		if is_instance_valid(rf) and is_instance_valid(gf):
+			rf.chara.copy_to(gf.chara)
+			gf.update_data()
+			rf.copy_to(gf)
+			gf.hp = rf.hp
+
+
+# Vanilla has just ticked p1/p2 and pushed them apart. Tick the extras at the
+# same point, push enemies apart, then resolve every extra enemy pair's hits.
+func pre_apply_hitboxes(players):
+	.pre_apply_hitboxes(players)
+	if not emh_active or _in_pair:
+		return
+
+	for f in extras:
+		f.current_tick = game.current_tick
+		f.lowest_tick = -1
+	for f in extras:
+		f.tick_before()
+	for f in extras:
+		f.update_advantage()
+	for f in extras:
+		f.tick()
+
+	for pair in _extra_pairs:
+		game.resolve_collisions(pair[0], pair[1])
+
+	_protect_teammates_from_projectiles()
+
+	_in_pair = true
+	for pair in _extra_pairs:
+		_apply_pair_hitboxes(pair[0], pair[1])
+	_in_pair = false
+
+
+func _apply_pair_hitboxes(a, b):
+	# While this pair resolves, they're each other's opponent, so hit reactions
+	# and knockback point the right way.
+	var a_opp = a.opponent
+	var b_opp = b.opponent
+	a.opponent = b
+	b.opponent = a
+	game.apply_hitboxes([a, b])
+	a.opponent = a_opp
+	b.opponent = b_opp
+
+
+# Vanilla only knows "my own projectile can't hit me". Mark every teammate as
+# already hit on each active projectile hitbox, so team projectiles pass
+# through. Vanilla does the same thing for some self-hits (see GrenadeDefault).
+# Marks get cleared whenever a hitbox refreshes, so this runs every tick.
+func _protect_teammates_from_projectiles():
+	for object in game.active_objects:
+		if not is_instance_valid(object) or object.disabled:
+			continue
+		if object.get("damages_own_team"):
+			continue
+		var owner_team = _team_of_id(object.id)
+		if owner_team == 0:
+			continue
+		var hitboxes = object.get_active_hitboxes()
+		if hitboxes.empty():
+			continue
+		for f in fighters:
+			if _team(f) != owner_team:
+				continue
+			for hitbox in hitboxes:
+				if not (f.name in hitbox.hit_objects):
+					hitbox.hit_objects.append(f.name)
+
+
+func object_spawned(obj):
+	.object_spawned(obj)
+	if not emh_active:
+		return
+	# Vanilla's get_player() only knows ids 1 and 2.
+	if obj.get("fighter_owner") == null and game.objs_map.has("P%d" % obj.id):
+		obj.fighter_owner = game.objs_map["P%d" % obj.id]
+
+
+# --- helpers ---
+
+func _team(f):
+	return _team_of_id(f.id)
+
+
+func _team_of_id(id):
+	var i = int(id) - 1
+	if i < 0 or i >= teams.size():
+		return 0
+	return teams[i]
+
+
+func _emh():
+	return game.get_node_or_null("/root/ModLoader/EvenMoreHustlers")
 
 
 func _char_name(match_data, slot):

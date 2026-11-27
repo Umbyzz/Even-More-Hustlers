@@ -87,12 +87,25 @@ using vanilla's own rule: the others either act, or get marked
 0 HP, and a downed fighter stays out for the rest of the match. FFA is the
 same rule with one fighter per team.
 
+## Known issues (current build)
+
+- Throws on P3/P4: the thrower's `opponent` snaps back to its main opponent
+  after the pair resolves, so a grab may animate against the wrong fighter.
+  This gets fixed with dynamic targeting (milestone 4).
+- Projectile-vs-projectile clashes use vanilla's `(id % 2) + 1` rule, so some
+  cross-team clashes involving P3/P4 objects are one-sided.
+- Combo counters/resets still follow vanilla's P1-P2 logic.
+- Replays saved from a 2v2 match will play wrong for people without the mod.
+- No HUD for P3/P4 yet. The dev overlay (top-left) shows their HP.
+
 ## Milestones
 
 1. **Skeleton** (done): loads, version lock, hooks self-check and repair.
-2. **4 on screen:** spawn P3/P4 copying P1/P2's characters, using teams 2v2 to
-   start. They tick, take hits from enemies, and pass through teammates.
-   They're dummies for now (no turns yet).
+2. **4 on screen** (v0.2.0, testing): F8 toggles 2v2 for the next
+   singleplayer match. P3/P4 spawn copying P1/P2's characters as dummies (no
+   turns yet). They tick, take hits from enemies, and pass through teammates.
+   Mode is stored in `match_data.emh`, so ghosts, undo and replays rebuild the
+   same match.
 3. **Turns for everyone:** all fighters can act. Hotseat UI with a switch for
    which fighter you're controlling.
 4. **Targeting, ghosts and win condition:** dynamic opponent, ghost
