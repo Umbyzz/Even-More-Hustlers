@@ -12,7 +12,7 @@ extends Node
 #   F8  toggles 2v2 for the next singleplayer match.
 
 const MOD_NAME = "EvenMoreHustlers"
-const MOD_VERSION = "0.3.0"
+const MOD_VERSION = "0.3.1"
 const TESTED_VERSIONS = ["1.10.0"]
 const TOGGLE_KEY = KEY_F8
 
@@ -67,13 +67,11 @@ func _build_overlay():
 	layer.name = "EMHOverlay"
 	add_child(layer)
 	_overlay_label = Label.new()
-	# The game renders at 640x360, so the default font is huge. Half size, on
-	# the left edge between the HP bars and the DI wheel.
-	_overlay_label.rect_scale = Vector2(0.5, 0.5)
+	# The game's own theme gives us its pixel font at native size, so the text
+	# stays crisp (scaling Godot's default font made it blurry). Left edge,
+	# between the HP bars and the DI wheel.
+	_overlay_label.theme = load("res://theme.tres")
 	_overlay_label.rect_position = Vector2(3, 112)
-	_overlay_label.add_color_override("font_color_shadow", Color(0, 0, 0, 0.8))
-	_overlay_label.add_constant_override("shadow_offset_x", 1)
-	_overlay_label.add_constant_override("shadow_offset_y", 1)
 	layer.add_child(_overlay_label)
 
 

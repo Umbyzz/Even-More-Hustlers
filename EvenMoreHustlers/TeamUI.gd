@@ -17,6 +17,8 @@ extends Node
 
 const PANEL_SCENE = "res://ui/ActionSelector/ActionButtons.tscn"
 const SWAP_KEYS = {1: KEY_Q, 2: KEY_E}
+const SWAP_ANCHOR_X = 320  # screen center in the game's 640x360 space
+const SWAP_Y = 262
 
 var main = null
 var game = null
@@ -157,10 +159,10 @@ func _build_swap_buttons():
 	_layer.layer = 100
 	_layer.name = "EMHSwapLayer"
 	add_child(_layer)
+	var game_theme = load("res://theme.tres")
 	for side in [1, 2]:
 		var button = Button.new()
-		button.rect_scale = Vector2(0.5, 0.5)
-		button.rect_position = Vector2(232, 262) if side == 1 else Vector2(370, 262)
+		button.theme = game_theme  # the game's pixel font, crisp at native size
 		button.focus_mode = Control.FOCUS_NONE
 		button.connect("pressed", self, "toggle_side", [side])
 		button.hide()
@@ -296,7 +298,13 @@ func _update_swap_buttons():
 		var a = side
 		var b = side + 2
 		var key = "Q" if side == 1 else "E"
-		button.text = "%s  %s / %s" % [key, _tab_label(a), _tab_label(b)]
+		var text = "%s  %s / %s" % [key, _tab_label(a), _tab_label(b)]
+		if button.text != text:
+			button.text = text
+			button.rect_size = button.get_combined_minimum_size()
+		# Just left / right of the Lock In column in the middle of the screen.
+		var x = SWAP_ANCHOR_X - 2 - button.rect_size.x if side == 1 else SWAP_ANCHOR_X + 2
+		button.rect_position = Vector2(x, SWAP_Y)
 
 
 func _tab_label(n):

@@ -116,11 +116,22 @@ Checked against Captain (`_FuriousCaptain`) and Hope (`_Goku`):
     changes, so it would crash as P3/P4 too.
   - Lots of `if id == 1 / if id == 2` branches. P3/P4 just skip those, which
     is mostly harmless (portrait swaps, intros).
+- **Intros are choreographed for two players.** Miko's crossover intro with
+  Vixen uses absolute positions and waits for "the other player" to push it
+  into the next stage. A teammate copy never gets pushed and stays stuck in
+  the intro all match (busy every turn, Burst-only panel). Extras now skip
+  their intro and start in Wait/Fall. P1/P2 still play theirs.
 - **Requirement:** P3/P4 UI must exist under the same names and node types
   vanilla uses for P1/P2: `%P3ActionButtons` (a real, initialized
   ActionButtons with `.buttons`), `TopBar/P3Portrait` + `%P3Portrait`, and
   likely `%P3HealthBar` etc. Even before the HUD design pass, the P3/P4
   nodes need to exist (hidden is fine).
+
+## Ideas parked for later
+
+- Hotseat with 4 fighters is chaotic for one person. An option to hand P3/P4
+  (or any slot) to an AI would help solo testing and casual play. Umby
+  already runs the Combat AI mod, which could be worth looking at.
 
 ## UI notes (for the design pass)
 
@@ -170,7 +181,7 @@ brace, initiative, and P1/P2 ActionButtons).
    turns yet). They tick, take hits from enemies, and pass through teammates.
    Mode is stored in `match_data.emh`, so ghosts, undo and replays rebuild the
    same match.
-3. **Turns for everyone** (v0.3.0, testing): `GameExt.gd` extends game.gd
+3. **Turns for everyone** (v0.3.1, testing; v0.3.0 confirmed all four controllable): `GameExt.gd` extends game.gd
    (`get_player(3/4)`, waiting on P3/P4, opening a turn for all four with
    vanilla's busy rule). `TeamUI.gd` adds real `%P3ActionButtons` /
    `%P4ActionButtons` panels next to P1's/P2's, auto-swaps to the teammate

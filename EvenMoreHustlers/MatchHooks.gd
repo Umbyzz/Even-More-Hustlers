@@ -93,6 +93,8 @@ func _setup(match_data):
 	p4.set_facing(-1)
 	p3.update_data()
 	p4.update_data()
+	_skip_intro(p3)
+	_skip_intro(p4)
 
 	fighters = [game.p1, game.p2, p3, p4]
 	extras = [p3, p4]
@@ -175,6 +177,27 @@ func _spawn_fighter(n, char_name, match_data):
 	f.objs_map = game.objs_map
 	f.stage_width = game.stage_width
 	return f
+
+
+# Character intros are choreographed for exactly two players. Miko's
+# crossover intro with Vixen, for example, puts itself at absolute positions
+# and waits for "the other player" to push it into the next stage. A teammate
+# never gets pushed and stays stuck in the intro all match (busy every turn).
+# So extras skip their intro and start standing (or falling, if the match
+# starts in the air).
+func _skip_intro(f):
+	var sm = f.get("state_machine")
+	if sm == null or not sm.get("states_map") is Dictionary:
+		return
+	var target = "Wait" if f.is_grounded() else "Fall"
+	if not sm.states_map.has(target):
+		target = "Wait"
+	if not sm.states_map.has(target):
+		return
+	var current = f.current_state()
+	if current != null and current.name == target:
+		return
+	f.change_state(target)
 
 
 # --- per tick ---
