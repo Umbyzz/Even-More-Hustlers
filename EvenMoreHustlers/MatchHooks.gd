@@ -4,13 +4,12 @@ extends "res://GameHooks.gd"
 # the real match, ghost (prediction) games and replay resims. Everything here
 # has to be deterministic.
 #
-# Milestone 2 ("4 on screen"):
 # - P3 and P4 spawn as teammates of P1 and P2 (teams: 1,3 vs 2,4), copying
 #   P1's and P2's characters.
-# - They're dummies: they never pause the game for a turn, but they tick,
-#   take hits from enemies and pass through teammates.
+# - They get turns like P1/P2 once their move panel is set up (TeamUI). If
+#   that fails they stay dummies, so the match can't softlock waiting on them.
 # - p1/p2 stay the "primary" fighters, so vanilla and mod code that only knows
-#   p1/p2 keeps working.
+#   p1/p2 keeps working. Turn logic for all four lives in GameExt.gd.
 #
 # Hit resolution reuses vanilla: for every enemy pair that includes P3 or P4
 # we call game.apply_hitboxes([a, b]) ourselves, right before vanilla resolves
@@ -114,6 +113,22 @@ func _setup(match_data):
 	emh_active = true
 	_draw_extras()
 
+	if game.is_ghost:
+		# Ghosts mirror the real match: extras act only if they do there.
+		var real = Global.current_game
+		if is_instance_valid(real) and real != game and real.get("hooks") != null:
+			for f in extras:
+				var rf = real.objs_map.get(f.name) if real.objs_map is Dictionary else null
+				if is_instance_valid(rf):
+					f.dummy = rf.dummy
+	else:
+		var ui = _team_ui()
+		if ui != null:
+			var ready_ids = ui.setup(game, extras)
+			for f in extras:
+				f.dummy = not (f.id in ready_ids)
+			print("[EMH] move panels ready for: %s" % str(ready_ids))
+
 
 # Mirrors how vanilla start_game sets up p1/p2, for one extra fighter.
 func _spawn_fighter(n, char_name, match_data):
@@ -176,6 +191,7 @@ func pre_tick():
 	var real = Global.current_game
 	if not is_instance_valid(real) or real == game:
 		return
+	var ui = _team_ui(false)
 	for n in [3, 4]:
 		var key = "P%d" % n
 		var rf = real.objs_map.get(key)
@@ -185,6 +201,12 @@ func pre_tick():
 			gf.update_data()
 			rf.copy_to(gf)
 			gf.hp = rf.hp
+			# The move this player is hovering, same as main.gd does for p1/p2.
+			if ui != null and ui.ghost_actions.has(n):
+				var pick = ui.ghost_actions[n]
+				gf.queued_action = pick.action
+				gf.queued_data = pick.data
+				gf.queued_extra = pick.extra
 
 
 # Vanilla has just ticked p1/p2 and pushed them apart. Tick the extras at the
@@ -292,6 +314,19 @@ func _team_of_id(id):
 
 func _emh():
 	return game.get_node_or_null("/root/ModLoader/EvenMoreHustlers")
+
+
+# The P3/P4 move panel controller under /root/Main, created on first use.
+func _team_ui(create=true):
+	var main = game.get_node_or_null("/root/Main")
+	if main == null:
+		return null
+	var ui = main.get_node_or_null("EMHTeamUI")
+	if ui == null and create:
+		ui = load("res://EvenMoreHustlers/TeamUI.gd").new()
+		ui.name = "EMHTeamUI"
+		main.add_child(ui)
+	return ui
 
 
 func _char_name(match_data, slot):

@@ -12,7 +12,7 @@ extends Node
 #   F8  toggles 2v2 for the next singleplayer match.
 
 const MOD_NAME = "EvenMoreHustlers"
-const MOD_VERSION = "0.2.1"
+const MOD_VERSION = "0.3.0"
 const TESTED_VERSIONS = ["1.10.0"]
 const TOGGLE_KEY = KEY_F8
 
@@ -21,6 +21,7 @@ var mode = "off"
 var enabled = false
 
 var _checked_hooks = false
+var _logged_game_repair = false
 var _overlay_label = null
 
 
@@ -33,6 +34,7 @@ func _init(modLoader):
 		return
 
 	modLoader.installScriptExtension("res://EvenMoreHustlers/MatchHooks.gd")
+	modLoader.installScriptExtension("res://EvenMoreHustlers/GameExt.gd")
 
 	enabled = true
 	_log("v%s loaded on game version %s" % [MOD_VERSION, base])
@@ -101,14 +103,17 @@ func _process(_delta):
 # stale copy, swap it onto that chain before the match touches it. This also
 # fixes it for every other mod that extends GameHooks.gd.
 func _on_node_added(node):
+	# Online and spectated matches stay exactly vanilla: the other side might
+	# not have this mod, and swapping scripts there could desync other mods.
+	if Network.multiplayer_active or SteamLobby.get("SPECTATING") == true:
+		return
+	if node.has_method("start_game") and node.get("is_ghost") != null:
+		_repair_game_script(node)
+		return
 	if node.name != "Hooks":
 		return
 	var parent = node.get_parent()
 	if parent == null or not parent.has_method("start_game"):
-		return
-	# Online and spectated matches stay exactly vanilla: the other side might
-	# not have this mod, and swapping hooks there could desync other mods.
-	if Network.multiplayer_active or SteamLobby.get("SPECTATING") == true:
 		return
 	var current_hooks = load("res://GameHooks.gd")
 	var repaired = false
@@ -122,6 +127,38 @@ func _on_node_added(node):
 		_log("self-check OK: match hooks are live" + (" (repaired stale scene)" if repaired else ""))
 	else:
 		_log("self-check FAILED: match hooks still aren't ours after repair")
+
+
+# Same stale-scene problem for the Game node itself: it may be running an old
+# copy of game.gd without our GameExt. Swap it onto the current chain, keeping
+# every script variable (scene exports like stage_width, and is_ghost for
+# ghost games, are already set at this point). Only done when a 2v2 match is
+# coming or running, so plain 1v1 stays untouched.
+func _repair_game_script(node):
+	if not _wants_game_repair():
+		return
+	var current = load("res://game.gd")
+	if node.get_script() == current:
+		return
+	var saved = {}
+	for prop in node.get_property_list():
+		if prop.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			saved[prop.name] = node.get(prop.name)
+	node.set_script(current)
+	for key in saved:
+		node.set(key, saved[key])
+	if not _logged_game_repair:
+		_logged_game_repair = true
+		_log("repaired stale game script (logged once)")
+
+
+func _wants_game_repair():
+	if is_teams_mode():
+		return true
+	var real = Global.current_game
+	if is_instance_valid(real) and real.get("hooks") != null:
+		return real.hooks.get("emh_active") == true
+	return false
 
 
 static func _log(msg):

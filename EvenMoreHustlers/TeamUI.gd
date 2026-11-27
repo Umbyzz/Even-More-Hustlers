@@ -1,0 +1,334 @@
+extends Node
+
+# Move panels and HUD slots for P3/P4. Lives under /root/Main as "EMHTeamUI"
+# and is created by MatchHooks the first time an EMH match starts.
+#
+# Panels: P3ActionButtons sits next to P1ActionButtons (left side, team 1)
+# and P4ActionButtons next to P2ActionButtons (right side, team 2). Each side
+# shows one teammate's panel at a time:
+#   - when you lock in, the side switches to your teammate if they still need
+#     to pick
+#   - Q swaps the left side, E swaps the right side (or click the swap buttons)
+#
+# HUD slots: modded characters look up their own UI by player number
+# (P3Portrait, P3HealthBar, ...). We add hidden, script-less copies of every
+# P1/P2 HUD node renamed to P3/P4, so those lookups find something instead of
+# crashing. The real P3/P4 HUD comes with the UI design pass.
+
+const PANEL_SCENE = "res://ui/ActionSelector/ActionButtons.tscn"
+const SWAP_KEYS = {1: KEY_Q, 2: KEY_E}
+
+var main = null
+var game = null
+var panels = {}            # id (1-4) -> ActionButtons
+var shown = {1: 1, 2: 2}   # side -> id whose panel is visible
+var ghost_actions = {}     # id -> {action, data, extra}
+
+var _turn_tick = -9999
+var _turn_open = false
+var _layer = null
+var _swap_buttons = {}
+var _nodes_built = false
+
+
+func _ready():
+	main = get_parent()
+
+
+# --- one-time additions to the Main scene ---
+
+func ensure_nodes():
+	if _nodes_built:
+		return panels.has(3) and panels.has(4)
+	_nodes_built = true
+	var p1_panel = main.get_node_or_null("%P1ActionButtons")
+	var p2_panel = main.get_node_or_null("%P2ActionButtons")
+	if p1_panel == null or p2_panel == null:
+		print("[EMH] couldn't find the vanilla move panels")
+		return false
+	panels[1] = p1_panel
+	panels[2] = p2_panel
+	var p3_panel = _make_panel(3, p1_panel, p2_panel)
+	var p4_panel = _make_panel(4, p2_panel, p1_panel)
+	if p3_panel != null:
+		panels[3] = p3_panel
+	if p4_panel != null:
+		panels[4] = p4_panel
+	for n in panels:
+		panels[n].connect("turn_ended", self, "_on_turn_ended", [n])
+	for n in [3, 4]:
+		if panels.has(n):
+			panels[n].connect("action_clicked", self, "_on_extra_action_clicked", [n])
+	_make_hud_placeholders()
+	_build_swap_buttons()
+	return panels.has(3) and panels.has(4)
+
+
+func _make_panel(n, beside, opponent_panel):
+	var scene = load(PANEL_SCENE)
+	if scene == null:
+		return null
+	var panel = scene.instance()
+	panel.name = "P%dActionButtons" % n
+	# Same side as the teammate's panel, so it lays out the same way.
+	panel.player_id = beside.player_id
+	panel.opponent_action_buttons_path = beside.opponent_action_buttons_path
+	panel.rect_min_size = beside.rect_min_size
+	panel.size_flags_horizontal = beside.size_flags_horizontal
+	panel.size_flags_vertical = beside.size_flags_vertical
+	beside.get_parent().add_child_below_node(beside, panel)
+	panel.owner = main
+	panel.unique_name_in_owner = true
+	panel.opposite_buttons = opponent_panel
+	panel.hide()
+	return panel
+
+
+func _make_hud_placeholders():
+	var hud = main.get_node_or_null("HudLayer")
+	if hud != null:
+		_scan_for_player_nodes(hud)
+	var game_ui = main.get_node_or_null("UILayer/GameUI")
+	if game_ui != null:
+		_scan_for_player_nodes(game_ui)
+	var ui_layer = main.get_node_or_null("UILayer")
+	if ui_layer != null:
+		for child in ui_layer.get_children():
+			if _is_player_node(child):
+				_add_placeholder(child)
+
+
+func _is_player_node(node):
+	var node_name = String(node.name)
+	return (node_name.begins_with("P1") or node_name.begins_with("P2")) and not node_name.ends_with("ActionButtons")
+
+
+func _scan_for_player_nodes(node):
+	for child in node.get_children():
+		var child_name = String(child.name)
+		if child_name.ends_with("ActionButtons"):
+			continue
+		if _is_player_node(child):
+			_add_placeholder(child)
+		else:
+			_scan_for_player_nodes(child)
+
+
+func _add_placeholder(node):
+	var parent = node.get_parent()
+	var new_name = _renamed(String(node.name))
+	if parent.has_node(new_name):
+		return
+	var copy = node.duplicate(0)  # no scripts, signals or groups
+	_rename_tree(copy)
+	if copy is CanvasItem:
+		copy.visible = false
+	parent.add_child_below_node(node, copy)
+	_own_tree(copy)
+
+
+func _renamed(node_name):
+	if node_name.begins_with("P1"):
+		return "P3" + node_name.substr(2)
+	if node_name.begins_with("P2"):
+		return "P4" + node_name.substr(2)
+	return node_name
+
+
+func _rename_tree(node):
+	node.name = _renamed(String(node.name))
+	for child in node.get_children():
+		_rename_tree(child)
+
+
+func _own_tree(node):
+	var node_name = String(node.name)
+	# Only P3/P4-named nodes may claim a unique name; anything else would
+	# collide with the original's.
+	if not (node_name.begins_with("P3") or node_name.begins_with("P4")):
+		node.unique_name_in_owner = false
+	node.owner = main
+	for child in node.get_children():
+		_own_tree(child)
+
+
+func _build_swap_buttons():
+	_layer = CanvasLayer.new()
+	_layer.layer = 100
+	_layer.name = "EMHSwapLayer"
+	add_child(_layer)
+	for side in [1, 2]:
+		var button = Button.new()
+		button.rect_scale = Vector2(0.5, 0.5)
+		button.rect_position = Vector2(232, 262) if side == 1 else Vector2(370, 262)
+		button.focus_mode = Control.FOCUS_NONE
+		button.connect("pressed", self, "toggle_side", [side])
+		button.hide()
+		_layer.add_child(button)
+		_swap_buttons[side] = button
+
+
+# --- per match ---
+
+# Called by MatchHooks when a real (non-ghost) EMH match starts. Returns the
+# ids whose panels are ready; fighters without one stay dummies.
+func setup(game_, extras):
+	game = game_
+	var ready_ids = []
+	if not ensure_nodes():
+		return ready_ids
+	for f in extras:
+		var n = f.id
+		if not panels.has(n):
+			continue
+		# Without our GameExt live, get_player(3/4) is null and init would crash.
+		if game.get_player(n) != f:
+			print("[EMH] P%d has no move panel (game script not repaired)" % n)
+			continue
+		panels[n].init(game, n)
+		if panels[n].get("fighter") == f:
+			ready_ids.append(n)
+		else:
+			print("[EMH] P%d move panel failed to set up" % n)
+	if not game.is_connected("player_actionable", self, "_on_player_actionable"):
+		game.connect("player_actionable", self, "_on_player_actionable")
+	if not game.is_connected("simulation_continue", self, "_on_simulation_continue"):
+		game.connect("simulation_continue", self, "_on_simulation_continue")
+	ghost_actions.clear()
+	_turn_tick = -9999
+	_turn_open = false
+	shown = {1: 1, 2: 2}
+	for n in [3, 4]:
+		if panels.has(n):
+			panels[n].hide()
+	return ready_ids
+
+
+func is_emh_match():
+	return is_instance_valid(game) and game.get("hooks") != null and game.hooks.get("emh_active") == true
+
+
+func _on_player_actionable():
+	while is_instance_valid(game) and !game.game_paused:
+		yield(get_tree(), "idle_frame")
+	if not is_emh_match():
+		return
+	# Vanilla can announce the same turn twice; only open it once.
+	if _turn_tick == game.current_tick:
+		return
+	_turn_tick = game.current_tick
+	# Let vanilla activate P1/P2 first.
+	yield(get_tree(), "idle_frame")
+	if not is_emh_match():
+		return
+	for n in [3, 4]:
+		var panel = panels.get(n)
+		if panel == null:
+			continue
+		var f = panel.get("fighter")
+		if is_instance_valid(f) and not f.dummy:
+			panel.activate()
+	shown = {1: 1, 2: 2}
+	_turn_open = true
+	_refresh_visibility()
+
+
+func _on_simulation_continue():
+	ghost_actions.clear()
+	if _turn_open:
+		_turn_open = false
+		_update_swap_buttons()
+
+
+func _on_turn_ended(n):
+	if not is_emh_match() or not _turn_open:
+		return
+	var side = 1 if n % 2 == 1 else 2
+	var mate = n + 2 if n <= 2 else n - 2
+	var mate_panel = panels.get(mate)
+	if mate_panel != null and mate_panel.get("active") and not mate_panel.get("locked_in"):
+		var f = mate_panel.get("fighter")
+		if is_instance_valid(f) and not f.dummy:
+			shown[side] = mate
+	_refresh_visibility()
+
+
+func toggle_side(side):
+	if not _turn_open:
+		return
+	var mate = side + 2
+	var mate_panel = panels.get(mate)
+	if mate_panel == null or not is_instance_valid(mate_panel.get("fighter")) or mate_panel.fighter.dummy:
+		return
+	shown[side] = mate if shown[side] == side else side
+	_refresh_visibility()
+
+
+func _refresh_visibility():
+	if not _turn_open:
+		_update_swap_buttons()
+		return
+	for side in [1, 2]:
+		var primary = panels.get(side)
+		var mate = panels.get(side + 2)
+		if primary == null:
+			continue
+		if shown[side] == side or mate == null:
+			if mate != null:
+				mate.hide()
+			primary.show()
+		else:
+			primary.hide()
+			mate.show()
+	_update_swap_buttons()
+
+
+func _update_swap_buttons():
+	for side in [1, 2]:
+		var button = _swap_buttons.get(side)
+		if button == null:
+			continue
+		var mate_panel = panels.get(side + 2)
+		var usable = _turn_open and mate_panel != null and is_instance_valid(mate_panel.get("fighter")) and not mate_panel.fighter.dummy
+		button.visible = usable
+		if not usable:
+			continue
+		var a = side
+		var b = side + 2
+		var key = "Q" if side == 1 else "E"
+		button.text = "%s  %s / %s" % [key, _tab_label(a), _tab_label(b)]
+
+
+func _tab_label(n):
+	var label = "P%d" % n
+	if shown.get(1 if n % 2 == 1 else 2) == n:
+		label = "[" + label + "]"
+	var panel = panels.get(n)
+	if panel != null and panel.get("locked_in"):
+		label += "*"
+	return label
+
+
+func _input(event):
+	if not _turn_open:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		for side in SWAP_KEYS:
+			if event.scancode == SWAP_KEYS[side]:
+				toggle_side(side)
+				get_tree().set_input_as_handled()
+
+
+func _process(_delta):
+	# Lock-in state changes outside our signals (e.g. via the Space shortcut),
+	# so keep the swap button labels fresh while a turn is open.
+	if _turn_open:
+		_update_swap_buttons()
+
+
+# --- ghost (prediction) ---
+
+func _on_extra_action_clicked(action, data, extra, n):
+	ghost_actions[n] = {"action": action, "data": data, "extra": extra}
+	if main != null and main.has_method("start_ghost"):
+		main.start_ghost()

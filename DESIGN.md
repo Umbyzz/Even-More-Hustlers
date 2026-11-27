@@ -153,6 +153,8 @@ brace, initiative, and P1/P2 ActionButtons).
 - Projectile-vs-projectile clashes use vanilla's `(id % 2) + 1` rule, so some
   cross-team clashes involving P3/P4 objects are one-sided.
 - Combo counters/resets still follow vanilla's P1-P2 logic.
+- A P3/P4 at 0 HP keeps fighting, and the match ends when P1 or P2 hits 0
+  (team KO comes with milestone 4).
 - Replays saved from a 2v2 match will play wrong for people without the mod.
 - **Mod characters that look up their own UI by player number crash as
   P3/P4.** Example: Captain asks for `/root/Main/%P3ActionButtons`, which
@@ -163,13 +165,19 @@ brace, initiative, and P1/P2 ActionButtons).
 ## Milestones
 
 1. **Skeleton** (done): loads, version lock, hooks self-check and repair.
-2. **4 on screen** (v0.2.1, testing): F8 toggles 2v2 for the next
+2. **4 on screen** (done, v0.2.1): F8 toggles 2v2 for the next
    singleplayer match. P3/P4 spawn copying P1/P2's characters as dummies (no
    turns yet). They tick, take hits from enemies, and pass through teammates.
    Mode is stored in `match_data.emh`, so ghosts, undo and replays rebuild the
    same match.
-3. **Turns for everyone:** all fighters can act. Hotseat UI with a switch for
-   which fighter you're controlling.
+3. **Turns for everyone** (v0.3.0, testing): `GameExt.gd` extends game.gd
+   (`get_player(3/4)`, waiting on P3/P4, opening a turn for all four with
+   vanilla's busy rule). `TeamUI.gd` adds real `%P3ActionButtons` /
+   `%P4ActionButtons` panels next to P1's/P2's, auto-swaps to the teammate
+   after a lock-in, Q/E (or the swap buttons) flip each side manually, and
+   hidden script-less P3/P4 copies of every P1/P2 HUD node so modded
+   characters' lookups don't crash. The Game node gets the same stale-script
+   repair as Hooks (script variables copied across), only for EMH matches.
 4. **Targeting, ghosts and win condition:** dynamic opponent, ghost
    predictions for all fighters, last team standing.
 5. **Modes and character select:** FFA vs teams, 2-4 players, a pick for every

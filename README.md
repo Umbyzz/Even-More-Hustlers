@@ -2,7 +2,12 @@
 
 A mod for [Your Only Move Is HUSTLE](https://store.steampowered.com/app/2212330/) that adds 2-4 player matches: free-for-all and teams (2v2), locally and online.
 
-**Status:** early development. The mod loads and hooks into matches, but there's no multi-fighter gameplay yet. See [DESIGN.md](DESIGN.md) for the plan and milestones.
+**Status:** early development. Local 2v2 works in singleplayer (hotseat). See [DESIGN.md](DESIGN.md) for the plan and milestones.
+
+## Controls (dev builds)
+
+- **F8**: toggle 2v2 for the next singleplayer match
+- **Q / E**: swap the left / right move panel between teammates (P1/P3, P2/P4). Locking in also switches to your teammate automatically.
 
 ## Install (dev builds)
 
