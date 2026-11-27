@@ -173,7 +173,8 @@ brace, initiative, and P1/P2 ActionButtons).
   P3/P4.** Example: Captain asks for `/root/Main/%P3ActionButtons`, which
   doesn't exist yet. Fix: P3/P4 get real ActionButtons panels and
   `game.get_player(3/4)` works (milestone 3).
-- No HUD for P3/P4 yet. The dev overlay (top-left) shows their HP.
+- No HUD for P3/P4 yet.
+- Camera zoom doesn't widen for spread-out fighters yet. The dev overlay (top-left) shows their HP.
 
 ## Milestones
 
@@ -205,6 +206,12 @@ brace, initiative, and P1/P2 ActionButtons).
      `match_data.emh.friendly_fire`. On: teammate pairs resolve hits too and
      only the owner is safe from its own projectiles. Teammates never push
      each other either way.
+   - v0.4.2: a downed fighter's panel is never shown (the swap used to bring
+     a dead P2's panel back, letting you pick TechRoll for a body). Downed
+     fighters on the ground are forced back into Knockdown if they ever end
+     up in another state. The camera follows the middle of every living
+     fighter (via `camera.focused_object` = CameraFocus when nothing else
+     holds focus).
    - Still to do: manual target picker, team-aware combo/hitstun scaling.
 5. **Modes and character select:** FFA vs teams, 2-4 players, a pick for every
    slot.

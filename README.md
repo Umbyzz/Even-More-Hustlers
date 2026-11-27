@@ -12,7 +12,7 @@ A mod for [Your Only Move Is HUSTLE](https://store.steampowered.com/app/2212330/
 
 ## Install (dev builds)
 
-1. Run `./build.sh`. It creates `dist/EvenMoreHustlers.zip`.
+1. Run `build.ps1` on Windows (`-Deploy` also copies it into the game's mods folder) or `./build.sh`. Either creates `dist/EvenMoreHustlers.zip`.
 2. Put the zip, still zipped, in `<game folder>/mods/`.
 3. Launch the game with mods enabled. The log is at `%APPDATA%\YourOnlyMoveIsHUSTLE\logs\godot.log`. Look for `[EMH]` lines.
 

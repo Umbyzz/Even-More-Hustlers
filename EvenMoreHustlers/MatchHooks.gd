@@ -20,6 +20,9 @@ extends "res://GameHooks.gd"
 var emh_live = true
 
 const SPAWN_SPACING = 64
+# States a downed fighter may be in. Anything else (TechRoll, Getup, a move)
+# gets sent straight back to Knockdown once they're on the ground.
+const DOWN_STATES = ["Knockdown", "HurtGrounded", "HurtAerial", "WallSlam", "Grabbed"]
 const COLORS = {
 	3: Color("8ad0ff"),  # team 1 (with P1's purple): cool tones
 	4: Color("ffb36b"),  # team 2 (with P2's red): warm tones
@@ -34,6 +37,7 @@ var _collision_pairs = []  # enemy pairs (incl. an extra) that push apart
 var friendly_fire = false
 var _in_pair = false
 var _ghost_synced = false
+var _camera_focus = null
 
 
 # --- lifecycle ---
@@ -341,6 +345,22 @@ func post_tick():
 	if emh_active:
 		_update_downed()
 		_draw_extras()
+		_hold_camera()
+
+
+func _hold_camera():
+	if game.is_ghost:
+		return
+	var camera = game.get("camera")
+	if camera == null:
+		return
+	if _camera_focus == null or not is_instance_valid(_camera_focus):
+		_camera_focus = load("res://EvenMoreHustlers/CameraFocus.gd").new()
+		_camera_focus.name = "EMHCameraFocus"
+		_camera_focus.hooks = self
+		game.add_child(_camera_focus)
+	if camera.focused_object == null:
+		camera.focused_object = _camera_focus
 
 
 func _draw_extras():
@@ -392,9 +412,14 @@ func team_hp(team):
 
 func _update_downed():
 	for f in fighters:
-		if is_down(f):
-			f.dummy = true
-			f.invulnerable = true
+		if not is_down(f):
+			continue
+		f.dummy = true
+		f.invulnerable = true
+		var st = f.current_state()
+		if st != null and f.is_grounded() and not (st.name in DOWN_STATES):
+			if f.state_machine.states_map.has("Knockdown"):
+				f.change_state("Knockdown")
 
 
 # When a fighter's target goes down, it switches to the nearest living enemy

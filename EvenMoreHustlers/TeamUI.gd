@@ -266,14 +266,24 @@ func _on_turn_ended(n):
 	_refresh_visibility()
 
 
+# A panel is "out" when its fighter has no turns: downed (dummy) or never got
+# a working panel. Out panels are never shown, so nobody can pick a move for
+# a body on the floor.
+func _is_out(n):
+	var panel = panels.get(n)
+	if panel == null:
+		return true
+	var f = panel.get("fighter")
+	return not is_instance_valid(f) or f.dummy
+
+
 func toggle_side(side):
 	if not _turn_open:
 		return
-	var mate = side + 2
-	var mate_panel = panels.get(mate)
-	if mate_panel == null or not is_instance_valid(mate_panel.get("fighter")) or mate_panel.fighter.dummy:
+	var target = side + 2 if shown[side] == side else side
+	if _is_out(target):
 		return
-	shown[side] = mate if shown[side] == side else side
+	shown[side] = target
 	_refresh_visibility()
 
 
@@ -286,6 +296,11 @@ func _refresh_visibility():
 		var mate = panels.get(side + 2)
 		if primary == null:
 			continue
+		# Never leave a downed fighter's panel up if the teammate can play.
+		if _is_out(shown[side]):
+			var other = side + 2 if shown[side] == side else side
+			if not _is_out(other):
+				shown[side] = other
 		if shown[side] == side or mate == null:
 			if mate != null:
 				mate.hide()
@@ -301,8 +316,7 @@ func _update_swap_buttons():
 		var button = _swap_buttons.get(side)
 		if button == null:
 			continue
-		var mate_panel = panels.get(side + 2)
-		var usable = _turn_open and mate_panel != null and is_instance_valid(mate_panel.get("fighter")) and not mate_panel.fighter.dummy
+		var usable = _turn_open and not _is_out(side) and not _is_out(side + 2)
 		button.visible = usable
 		if not usable:
 			continue
