@@ -26,6 +26,9 @@ We read it to understand the game. We only ship our own scripts that extend it.
   `load("res://GameHooks.gd")` chain. **The same problem will hit our `game.gd`
   extension.** The Game node has exported values (`char_distance`,
   `stage_width`, `time`), so a script swap there must copy properties across.
+- **Only p1/p2/projectiles get drawn.** `game.show_state()` only moves the
+  sprites of p1, p2 and active objects. Extra fighters need their
+  `position = get_pos_visual()` set by us each tick (done in `post_tick`).
 - **Live autoloads are `res://cl_port/Network.gd` and
   `res://cl_port/SteamLobby.gd`**, not the root `Network.gd` / `SteamLobby.gd`.
   Read the cl_port versions before doing any online work.
@@ -100,6 +103,12 @@ Umby's direction, based on DBFZ and 2XKO:
   minimum.
 - FFA reuses the same expanded/compact component.
 
+- Vanilla detail: when a match ends, each character's extra UI moves down
+  under the character, while Free Cancels and Air Options stay at the HP bar.
+- Online: a separate **multi-challenge** button in the Steam lobby, so the
+  normal 1v1 challenge stays untouched. The lobby's match list will need to
+  show up to 4 names.
+
 Vanilla HUD lives in `ui/HUD/HudLayer.gd`. It's hardwired to p1/p2 (health,
 trail, ghost health, burst, super, combo counter, air options, sadness,
 brace, initiative, and P1/P2 ActionButtons).
@@ -118,7 +127,7 @@ brace, initiative, and P1/P2 ActionButtons).
 ## Milestones
 
 1. **Skeleton** (done): loads, version lock, hooks self-check and repair.
-2. **4 on screen** (v0.2.0, testing): F8 toggles 2v2 for the next
+2. **4 on screen** (v0.2.1, testing): F8 toggles 2v2 for the next
    singleplayer match. P3/P4 spawn copying P1/P2's characters as dummies (no
    turns yet). They tick, take hits from enemies, and pass through teammates.
    Mode is stored in `match_data.emh`, so ghosts, undo and replays rebuild the

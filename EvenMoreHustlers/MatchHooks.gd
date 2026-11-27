@@ -112,6 +112,7 @@ func _setup(match_data):
 			ReplayManager.frames[n] = {}
 
 	emh_active = true
+	_draw_extras()
 
 
 # Mirrors how vanilla start_game sets up p1/p2, for one extra fighter.
@@ -248,6 +249,23 @@ func _protect_teammates_from_projectiles():
 			for hitbox in hitboxes:
 				if not (f.name in hitbox.hit_objects):
 					hitbox.hit_objects.append(f.name)
+
+
+# Vanilla show_state() only moves the sprites of p1, p2 and projectiles, so the
+# extras would stay drawn at their spawn point while actually fighting
+# somewhere else. show_state() runs right after each tick, so updating here
+# keeps them in sync, in ghost games too.
+func post_tick():
+	.post_tick()
+	if emh_active:
+		_draw_extras()
+
+
+func _draw_extras():
+	for f in extras:
+		if is_instance_valid(f):
+			f.position = f.get_pos_visual()
+			f.update()
 
 
 func object_spawned(obj):
