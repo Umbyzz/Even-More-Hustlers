@@ -12,7 +12,7 @@ extends Node
 #   F8  toggles 2v2 for the next singleplayer match.
 
 const MOD_NAME = "EvenMoreHustlers"
-const MOD_VERSION = "0.3.1"
+const MOD_VERSION = "0.3.2"
 const TESTED_VERSIONS = ["1.10.0"]
 const TOGGLE_KEY = KEY_F8
 

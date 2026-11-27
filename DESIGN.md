@@ -120,7 +120,9 @@ Checked against Captain (`_FuriousCaptain`) and Hope (`_Goku`):
   Vixen uses absolute positions and waits for "the other player" to push it
   into the next stage. A teammate copy never gets pushed and stays stuck in
   the intro all match (busy every turn, Burst-only panel). Extras now skip
-  their intro and start in Wait/Fall. P1/P2 still play theirs.
+  their intro and start in Wait/Fall. P1/P2 still play theirs, and extras
+  can't open a turn before the first tick vanilla opened one
+  (`match_data.emh.first_turn_tick`), so the intro always finishes first.
 - **Requirement:** P3/P4 UI must exist under the same names and node types
   vanilla uses for P1/P2: `%P3ActionButtons` (a real, initialized
   ActionButtons with `.buttons`), `TopBar/P3Portrait` + `%P3Portrait`, and

@@ -26,13 +26,35 @@ func _emh_on():
 
 func is_waiting_on_player():
 	if .is_waiting_on_player():
+		_emh_note_first_turn()
 		return true
 	if not _emh_on() or forfeit_player != null or !game_started:
+		return false
+	if not _emh_extras_can_act():
 		return false
 	for f in hooks.extras:
 		if is_instance_valid(f) and f.state_interruptable:
 			return true
 	return false
+
+
+# P3/P4 skip their intros and are free to act right away, but the match only
+# really starts once P1/P2 finish theirs. So extras can't open a turn before
+# the first tick where vanilla itself opened one. That tick is stored in
+# match_data, so undo resims, ghosts and replays all agree on it.
+func _emh_note_first_turn():
+	if not _emh_on() or is_ghost or ReplayManager.playback:
+		return
+	var emh = match_data.get("emh") if match_data is Dictionary else null
+	if emh is Dictionary and not emh.has("first_turn_tick"):
+		emh["first_turn_tick"] = current_tick
+
+
+func _emh_extras_can_act():
+	var emh = match_data.get("emh") if match_data is Dictionary else null
+	if not emh is Dictionary or not emh.has("first_turn_tick"):
+		return false
+	return current_tick >= int(emh["first_turn_tick"])
 
 
 func process_tick():
