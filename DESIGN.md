@@ -117,12 +117,15 @@ tick (pre_tick → pre_apply_hitboxes for P1/P2, around the extras' ticks for
 P3/P4). Hit resolution happens outside that window, so ordinary hits never
 count. If a fighter gives its target 40+ at once ("dump", vanilla hits top
 out at 25), or tops it up 3 ticks in a row ("stop", a time stop), every
-other living fighter and their projectiles are held in hitlag until it
-ends: dump ends when the causer leaves that state or the target's hitlag
-runs out, stop ends on the first tick it isn't topped up. Ghosts copy the
-running cutscene. The log prints `[EMH] cutscene @tick: P1 froze P2 ...`.
-Hope's Angry Kame beam (after the time-stop charge) is not a cutscene by
-this rule: the target is just being hit, so its teammate can still act.
+other living fighter and their projectiles are held in hitlag for the rest
+of that move: until the causer leaves that state, is free to act, or goes
+down (a freeze still running at a state change carries on). So Hope's
+Angry Kame beam after its time-stop charge is held too (Umby's call: keeps
+it fair). Held fighters are invulnerable, and their own hitboxes and
+projectiles get temporary "already hit everyone" marks, cleared and
+re-added each tick, so nobody hits or gets hit while they can't move.
+Ghosts copy the running cutscene, the held flags and the marks. The log
+prints `[EMH] cutscene @tick: P1 froze P2 ...` and `cutscene over @tick`.
 
 **Turns.** When any fighter becomes actionable, every fighter gets a turn,
 using vanilla's own rule: the others either act, or get marked
@@ -258,8 +261,9 @@ brace, initiative, and P1/P2 ActionButtons).
      animating against the wrong fighter. The per-turn log shows targets
      (`P1>P4`), and `replay_dump.py --turns` shows picks (`Move>P4`).
    - v0.5.1 (testing): extras start in their normal stance (full move list
-     on turn one), cutscenes hold everyone else (fixes P3's Kamehameha
-     during P1's Saiya Storm), swap + target buttons moved off Lock In.
+     on turn one), cutscenes hold everyone else for the whole move, held
+     fighters can't hit or be hit (fixes P3's Kamehameha during P1's Saiya
+     Storm), swap + target buttons moved off Lock In.
      Replays saved on v0.5.0 won't play back the same.
    - Team-aware combo scaling: dropped for now (vanilla DI handles long
      combos).

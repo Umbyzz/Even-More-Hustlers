@@ -50,6 +50,8 @@ var _base_stances = {}     # id -> stance before init, see _skip_intro
 var _cutscene = null       # {causer, victim, kind, state} while one plays
 var _freeze_streaks = {}   # "P1>P2" -> ticks in a row P1 topped up P2's hitlag
 var _hitlag_snap = {}      # fighter name -> hitlag at the start of the tick
+var _held = {}             # held fighter name -> its invulnerable flag before
+var _held_marks = []       # [hitbox, name] "already hit" marks we added
 
 
 # --- lifecycle ---
@@ -294,6 +296,8 @@ func _sync_ghost():
 	if real_hooks == null or real_hooks.get("emh_active") != true:
 		return
 	_freeze_streaks = real_hooks._freeze_streaks.duplicate()
+	_held = real_hooks._held.duplicate()
+	_held_marks = _ghost_marks(real_hooks._held_marks)
 	var c = real_hooks._cutscene
 	if c is Dictionary and is_instance_valid(c["causer"]) and is_instance_valid(c["victim"]):
 		var gc = game.objs_map.get(c["causer"].name)
@@ -494,11 +498,17 @@ func object_spawned(obj):
 # held too. Ordinary hits don't count: their hitlag comes from hit
 # resolution, which happens after we measure.
 #
-# kind "dump": CUTSCENE_HITLAG+ added at once. Over when the causer leaves
-#   that state or the target's hitlag runs out.
-# kind "stop": hitlag added three ticks in a row (a time stop; vanilla only
-#   ever adds a little to itself, once or twice). Over on the first tick it
-#   isn't topped up.
+# Starts on either:
+#   "dump": CUTSCENE_HITLAG+ added at once
+#   "stop": hitlag added three ticks in a row (a time stop; vanilla only ever
+#           adds a little to itself, once or twice)
+# and lasts for the rest of that move: over once the causer leaves that
+# state, is free to act, or goes down. So the Angry Kame beam after the time
+# stop is held too. A freeze that's still going when the causer changes
+# state (a time stop spanning moves) carries on with the new state.
+#
+# Held fighters can't be hit, and their own hitboxes and projectiles can't
+# hit anyone, so nobody gets free damage on someone who can't move.
 
 func _hitlag_snapshot():
 	var snap = {}
@@ -527,6 +537,7 @@ func _hitlag_added(snap, ticked):
 # windows: [[fighters that ticked, hitlag added meanwhile], ...]
 func _track_cutscene(windows):
 	var topped = {}
+	var freezing = {}  # pairs that froze their target this tick
 	for w in windows:
 		var added = w[1]
 		for victim_name in added:
@@ -537,15 +548,23 @@ func _track_cutscene(windows):
 			var key = "%s>%s" % [causer.name, victim.name]
 			topped[key] = true
 			if int(added[victim_name]) >= CUTSCENE_HITLAG:
+				freezing[key] = true
 				_start_cutscene(causer, victim, "dump")
 			elif int(_freeze_streaks.get(key, 0)) >= 2:
+				freezing[key] = true
 				_start_cutscene(causer, victim, "stop")
 	var streaks = {}
 	for key in topped:
 		streaks[key] = int(_freeze_streaks.get(key, 0)) + 1
 	_freeze_streaks = streaks
-	if _cutscene != null and _cutscene_over(topped):
-		_end_cutscene()
+	if _cutscene != null and _cutscene_over():
+		var c = _cutscene["causer"]
+		var v = _cutscene["victim"]
+		if is_instance_valid(c) and is_instance_valid(v) and not is_down(c) \
+				and freezing.has("%s>%s" % [c.name, v.name]):
+			_cutscene["state"] = _state_name(c)
+		else:
+			_end_cutscene()
 
 
 # Who froze `victim`: a fighter that ticked in the same window and is aiming
@@ -576,14 +595,15 @@ func _start_cutscene(causer, victim, kind):
 			game.current_tick, causer.name, victim.name, _state_name(causer), kind])
 
 
-func _cutscene_over(topped):
+# The move that started the cutscene is over.
+func _cutscene_over():
 	var c = _cutscene["causer"]
 	var v = _cutscene["victim"]
 	if not is_instance_valid(c) or not is_instance_valid(v) or is_down(c):
 		return true
-	if _cutscene["kind"] == "stop":
-		return not topped.has("%s>%s" % [c.name, v.name])
-	return _state_name(c) != _cutscene["state"] or int(v.hitlag_ticks) <= 0
+	if c.state_interruptable:
+		return true
+	return _state_name(c) != _cutscene["state"]
 
 
 func _end_cutscene():
@@ -595,21 +615,88 @@ func _end_cutscene():
 # Bystanders sit in hitlag (kept at 2+ so it never runs out mid-cutscene,
 # which would let a hit-cancel window open a turn), and so do their
 # projectiles. They pick up again a tick after the cutscene ends.
+# While held they're invulnerable, and every hitbox they or their projectiles
+# have out is marked as having hit everyone already. Those marks are taken
+# off again next tick (and re-added if still held), so nothing sticks once
+# the cutscene ends.
 func _hold_bystanders():
-	if _cutscene == null:
+	_clear_held_marks()
+	var held_now = {}
+	var held_ids = []
+	if _cutscene != null:
+		for f in fighters:
+			if not is_instance_valid(f) or is_down(f):
+				continue
+			if f == _cutscene["causer"] or f == _cutscene["victim"]:
+				continue
+			if not _held.has(f.name):
+				_held[f.name] = bool(f.invulnerable)
+			held_now[f.name] = true
+			held_ids.append(int(f.id))
+			var lag = int(f.hitlag_ticks) + 1
+			f.hitlag_ticks = lag if lag >= 2 else 2
+			f.invulnerable = true
+	# Give back invulnerability to anyone no longer held.
+	for held_name in _held.keys():
+		if held_now.has(held_name):
+			continue
+		var f = game.objs_map.get(held_name)
+		if is_instance_valid(f) and not is_down(f):
+			f.invulnerable = _held[held_name]
+		_held.erase(held_name)
+	if held_ids.empty():
 		return
-	var held = []
+	var everyone = []
 	for f in fighters:
-		if not is_instance_valid(f) or is_down(f):
-			continue
-		if f == _cutscene["causer"] or f == _cutscene["victim"]:
-			continue
-		var lag = int(f.hitlag_ticks) + 1
-		f.hitlag_ticks = lag if lag >= 2 else 2
-		held.append(int(f.id))
+		if is_instance_valid(f):
+			everyone.append(f.name)
+	for f in fighters:
+		if is_instance_valid(f) and held_now.has(f.name):
+			_mark_hit(f.get_active_hitboxes(), everyone)
 	for object in game.active_objects:
-		if is_instance_valid(object) and not object.disabled and int(object.id) in held:
+		if is_instance_valid(object) and not object.disabled and int(object.id) in held_ids:
 			object.hitlag_ticks = int(object.hitlag_ticks) + 1
+			_mark_hit(object.get_active_hitboxes(), everyone)
+
+
+func _mark_hit(hitboxes, names):
+	for hitbox in hitboxes:
+		for n in names:
+			if not (n in hitbox.hit_objects):
+				hitbox.hit_objects.append(n)
+				_held_marks.append([hitbox, n])
+
+
+func _clear_held_marks():
+	for mark in _held_marks:
+		if is_instance_valid(mark[0]):
+			mark[0].hit_objects.erase(mark[1])
+	_held_marks = []
+
+
+# The real match's marks, pointed at the ghost's copies of those hitboxes
+# (copy_to copies hit_objects along, so the ghost has to clear them too).
+func _ghost_marks(real_marks):
+	var marks = []
+	for mark in real_marks:
+		var hitbox = mark[0]
+		if not is_instance_valid(hitbox):
+			continue
+		var owner = hitbox.get("host")
+		if not is_instance_valid(owner):
+			continue
+		# Spawned objects are keyed by obj_name, fighters by name ("P3").
+		var ghost_owner = null
+		if owner.get("obj_name"):
+			ghost_owner = game.objs_map.get(str(owner.obj_name))
+		if not is_instance_valid(ghost_owner):
+			ghost_owner = game.objs_map.get(owner.name)
+		if not is_instance_valid(ghost_owner):
+			continue
+		var i = owner.hitboxes.find(hitbox)
+		if i >= 0 and i < ghost_owner.hitboxes.size():
+			marks.append([ghost_owner.hitboxes[i], mark[1]])
+	return marks
 
 
 func _state_name(f):
