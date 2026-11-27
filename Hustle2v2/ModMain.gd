@@ -12,7 +12,7 @@ extends Node
 # Version lock: the mod only switches itself on for game versions we've tested.
 
 const MOD_NAME = "Hustle2v2"
-const MOD_VERSION = "0.1.1"
+const MOD_VERSION = "0.1.2"
 const TESTED_VERSIONS = ["1.10.0"]
 
 var enabled = false
@@ -39,19 +39,30 @@ func _ready():
 	get_tree().connect("node_added", self, "_on_node_added")
 
 
-# Self-check: the first time a match's Hooks node appears, confirm it's running
-# our script. If not, some mod loaded Game.tscn before us and we say so.
+# Hooks repair. Some mods make Godot preload Game.tscn before we've installed
+# our extensions, which freezes an old copy of GameHooks.gd into the match
+# scene. res://GameHooks.gd itself always points at the newest chain (vanilla +
+# every mod's extension, ours included), so when a match's Hooks node enters
+# the tree we swap it onto that chain before the match touches it. This also
+# fixes it for every other mod that extends GameHooks.gd.
 func _on_node_added(node):
-	if _checked_hooks or node.name != "Hooks":
+	if node.name != "Hooks":
 		return
 	var parent = node.get_parent()
 	if parent == null or not parent.has_method("start_game"):
 		return
+	var current_hooks = load("res://GameHooks.gd")
+	var repaired = false
+	if node.get_script() != current_hooks:
+		node.set_script(current_hooks)
+		repaired = true
+	if _checked_hooks:
+		return
 	_checked_hooks = true
 	if node.get("hustle2v2_live") == true:
-		_log("self-check OK: match hooks are live")
+		_log("self-check OK: match hooks are live" + (" (repaired stale scene)" if repaired else ""))
 	else:
-		_log("self-check FAILED: match hooks aren't ours, another mod loaded Game.tscn first")
+		_log("self-check FAILED: match hooks still aren't ours after repair")
 
 
 static func _log(msg):
