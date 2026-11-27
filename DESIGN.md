@@ -101,6 +101,27 @@ using vanilla's own rule: the others either act, or get marked
 0 HP, and a downed fighter stays out for the rest of the match. FFA is the
 same rule with one fighter per team.
 
+## Mod character compatibility
+
+Checked against Captain (`_FuriousCaptain`) and Hope (`_Goku`):
+- **Targeting through `opponent` works.** Captain's Siren Call teleports
+  behind `host.opponent`. Hope's Ki Blast, Blast Volley and Ki Control home
+  in on `get_opponent()` during Saiya Storm. Dynamic/manual targeting
+  redirects all of these for free.
+- **UI lookups by player number.** Mod characters grab their UI by name:
+  - Captain: `get_node("/root/Main/%P" + str(id) + "ActionButtons").buttons`
+    to swap button icons mid-fight. Null for P3, so it crashes.
+  - Captain and Hope: `/root/Main/HudLayer/HudLayer/VBoxContainer/TopBar/P{id}Portrait`,
+    plus `%P1Portrait`/`%P2Portrait`. Hope sets `portrait.texture` when HP
+    changes, so it would crash as P3/P4 too.
+  - Lots of `if id == 1 / if id == 2` branches. P3/P4 just skip those, which
+    is mostly harmless (portrait swaps, intros).
+- **Requirement:** P3/P4 UI must exist under the same names and node types
+  vanilla uses for P1/P2: `%P3ActionButtons` (a real, initialized
+  ActionButtons with `.buttons`), `TopBar/P3Portrait` + `%P3Portrait`, and
+  likely `%P3HealthBar` etc. Even before the HUD design pass, the P3/P4
+  nodes need to exist (hidden is fine).
+
 ## UI notes (for the design pass)
 
 Umby's direction, based on DBFZ and 2XKO:
