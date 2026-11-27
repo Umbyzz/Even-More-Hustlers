@@ -231,6 +231,17 @@ func _on_player_actionable():
 		if is_instance_valid(f) and not f.dummy:
 			panel.activate()
 	shown = {1: 1, 2: 2}
+	# A downed P1/P2 auto-continues the moment its panel opens (vanilla does
+	# that for dummies), so start that side on the teammate instead.
+	for side in [1, 2]:
+		var primary = panels.get(side)
+		var mate = panels.get(side + 2)
+		if primary == null or mate == null:
+			continue
+		var primary_fighter = primary.get("fighter")
+		var primary_done = not primary.get("active") or (is_instance_valid(primary_fighter) and primary_fighter.dummy)
+		if primary_done and mate.get("active"):
+			shown[side] = side + 2
 	_turn_open = true
 	_refresh_visibility()
 

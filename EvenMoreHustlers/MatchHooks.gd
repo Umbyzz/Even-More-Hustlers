@@ -29,7 +29,9 @@ var emh_active = false
 var fighters = []   # every fighter, index = id - 1
 var extras = []     # the ones vanilla doesn't know about (P3, P4)
 var teams = []      # team number per fighter, index = id - 1
-var _extra_pairs = []
+var _extra_pairs = []      # pairs vanilla doesn't resolve hits for
+var _collision_pairs = []  # enemy pairs (incl. an extra) that push apart
+var friendly_fire = false
 var _in_pair = false
 var _ghost_synced = false
 
@@ -48,7 +50,12 @@ func game_started(match_data):
 	if fresh_match:
 		var emh = _emh()
 		if emh != null and emh.is_teams_mode():
-			match_data["emh"] = {"version": 1, "mode": "teams", "teams": [1, 2, 1, 2]}
+			match_data["emh"] = {
+				"version": 1,
+				"mode": "teams",
+				"teams": [1, 2, 1, 2],
+				"friendly_fire": emh.friendly_fire,
+			}
 		else:
 			match_data.erase("emh")
 
@@ -58,7 +65,7 @@ func game_started(match_data):
 	if not game.is_ghost and not ReplayManager.resimulating:
 		print("[EMH] match started: %s vs %s%s" % [
 			_char_name(match_data, 1), _char_name(match_data, 2),
-			" (2v2)" if emh_active else ""])
+			(" (2v2, team damage %s)" % ("on" if friendly_fire else "off")) if emh_active else ""])
 
 
 func game_ended(winner):
@@ -96,15 +103,22 @@ func _setup(match_data):
 	_skip_intro(p3)
 	_skip_intro(p4)
 
+	friendly_fire = bool(emh_data.get("friendly_fire", false))
 	fighters = [game.p1, game.p2, p3, p4]
 	extras = [p3, p4]
 	_extra_pairs = []
+	_collision_pairs = []
 	for i in range(fighters.size()):
 		for j in range(i + 1, fighters.size()):
 			var a = fighters[i]
 			var b = fighters[j]
-			if (a in extras or b in extras) and _team(a) != _team(b):
+			if not (a in extras or b in extras):
+				continue  # P1-P2 is vanilla's own pair
+			var enemies = _team(a) != _team(b)
+			if enemies or friendly_fire:
 				_extra_pairs.append([a, b])
+			if enemies:
+				_collision_pairs.append([a, b])
 
 	# Replay tracks for the new fighters, so recording and playback don't
 	# trip over missing ids.
@@ -204,12 +218,17 @@ func _skip_intro(f):
 
 func pre_tick():
 	.pre_tick()
-	if not emh_active or not game.is_ghost or _ghost_synced:
+	if not emh_active:
 		return
-	# Vanilla copy_to only copies p1/p2 into a fresh ghost game. The first time
-	# the ghost ticks after that copy, bring P3/P4 over from the real match too.
-	if game.current_tick < 0:
-		return
+	if game.is_ghost and not _ghost_synced and game.current_tick >= 0:
+		_sync_ghost()
+	_retarget()
+
+
+# Vanilla copy_to only copies p1/p2 into a fresh ghost game. The first time
+# the ghost ticks after that copy, bring P3/P4 over from the real match too,
+# plus each player's real target (vanilla doesn't copy `opponent`).
+func _sync_ghost():
 	_ghost_synced = true
 	var real = Global.current_game
 	if not is_instance_valid(real) or real == game:
@@ -230,6 +249,14 @@ func pre_tick():
 				gf.queued_action = pick.action
 				gf.queued_data = pick.data
 				gf.queued_extra = pick.extra
+	for n in [1, 2, 3, 4]:
+		var key = "P%d" % n
+		var rf = real.objs_map.get(key)
+		var gf = game.objs_map.get(key)
+		if is_instance_valid(rf) and is_instance_valid(gf) and is_instance_valid(rf.opponent):
+			var target = game.objs_map.get(rf.opponent.name)
+			if is_instance_valid(target):
+				gf.opponent = target
 
 
 # Vanilla has just ticked p1/p2 and pushed them apart. Tick the extras at the
@@ -249,14 +276,18 @@ func pre_apply_hitboxes(players):
 	for f in extras:
 		f.tick()
 
-	for pair in _extra_pairs:
-		game.resolve_collisions(pair[0], pair[1])
+	_update_downed()
+
+	for pair in _collision_pairs:
+		if not is_down(pair[0]) and not is_down(pair[1]):
+			game.resolve_collisions(pair[0], pair[1])
 
 	_protect_teammates_from_projectiles()
 
 	_in_pair = true
 	for pair in _extra_pairs:
-		_apply_pair_hitboxes(pair[0], pair[1])
+		if not is_down(pair[0]) and not is_down(pair[1]):
+			_apply_pair_hitboxes(pair[0], pair[1])
 	_in_pair = false
 
 
@@ -289,7 +320,12 @@ func _protect_teammates_from_projectiles():
 		if hitboxes.empty():
 			continue
 		for f in fighters:
-			if _team(f) != owner_team:
+			# Team damage on: only the owner is safe from its own projectiles
+			# (same as vanilla). Off: the whole team is.
+			if friendly_fire:
+				if f.id != int(object.id):
+					continue
+			elif _team(f) != owner_team:
 				continue
 			for hitbox in hitboxes:
 				if not (f.name in hitbox.hit_objects):
@@ -303,6 +339,7 @@ func _protect_teammates_from_projectiles():
 func post_tick():
 	.post_tick()
 	if emh_active:
+		_update_downed()
 		_draw_extras()
 
 
@@ -320,6 +357,67 @@ func object_spawned(obj):
 	# Vanilla's get_player() only knows ids 1 and 2.
 	if obj.get("fighter_owner") == null and game.objs_map.has("P%d" % obj.id):
 		obj.fighter_owner = game.objs_map["P%d" % obj.id]
+
+
+# --- downed fighters and targeting ---
+
+# A fighter at 0 HP is out until the match ends. Vanilla already keeps them
+# lying in Knockdown forever (Knockdown goes endless at 0 HP). We also:
+# - make them a dummy, so they never hold up a turn (their move panel
+#   auto-continues, which vanilla does for dummies)
+# - make them invulnerable every tick, so nobody can juggle the body
+# - skip them in pushbox and hit resolution
+# Based on HP only, so real, ghost and resim games always agree.
+func is_down(f):
+	return is_instance_valid(f) and f.hp <= 0
+
+
+func team_down(team):
+	var any = false
+	for f in fighters:
+		if _team(f) == team:
+			any = true
+			if not is_down(f):
+				return false
+	return any
+
+
+func team_hp(team):
+	var total = 0
+	for f in fighters:
+		if _team(f) == team and not is_down(f):
+			total += int(f.hp)
+	return total
+
+
+func _update_downed():
+	for f in fighters:
+		if is_down(f):
+			f.dummy = true
+			f.invulnerable = true
+
+
+# When a fighter's target goes down, it switches to the nearest living enemy
+# (ties go to the lower player number). Runs in pre_tick of every game, so
+# it happens on the same tick everywhere.
+func _retarget():
+	for f in fighters:
+		if not is_instance_valid(f) or is_down(f):
+			continue
+		var current = f.opponent
+		if is_instance_valid(current) and not is_down(current) and _team(current) != _team(f):
+			continue
+		var best = null
+		var best_dist = 0
+		for g in fighters:
+			if g == f or is_down(g) or _team(g) == _team(f):
+				continue
+			var dist = abs(int(g.get_pos().x) - int(f.get_pos().x))
+			if best == null or dist < best_dist:
+				best = g
+				best_dist = dist
+		if best != null and best != current:
+			f.opponent = best
 
 
 # --- helpers ---

@@ -166,8 +166,8 @@ brace, initiative, and P1/P2 ActionButtons).
 - Projectile-vs-projectile clashes use vanilla's `(id % 2) + 1` rule, so some
   cross-team clashes involving P3/P4 objects are one-sided.
 - Combo counters/resets still follow vanilla's P1-P2 logic.
-- A P3/P4 at 0 HP keeps fighting, and the match ends when P1 or P2 hits 0
-  (team KO comes with milestone 4).
+- Two attackers on one target each keep their own combo scaling, so 2-on-1
+  juggles can go very long (suspected cause of a Miko "softlock" report).
 - Replays saved from a 2v2 match will play wrong for people without the mod.
 - **Mod characters that look up their own UI by player number crash as
   P3/P4.** Example: Captain asks for `/root/Main/%P3ActionButtons`, which
@@ -191,8 +191,21 @@ brace, initiative, and P1/P2 ActionButtons).
    hidden script-less P3/P4 copies of every P1/P2 HUD node so modded
    characters' lookups don't crash. The Game node gets the same stale-script
    repair as Hooks (script variables copied across), only for EMH matches.
-4. **Targeting, ghosts and win condition:** dynamic opponent, ghost
-   predictions for all fighters, last team standing.
+4. **Targeting, ghosts and win condition** (v0.4.0, testing):
+   - Downed fighters (0 HP) stay lying in vanilla's endless Knockdown, become
+     dummies (panel auto-continues), are invulnerable, and are skipped in
+     pushbox and hit resolution.
+   - The match ends when a whole team is down, or on time (more total team
+     HP wins). `end_game` is fed the team result through a temporary p1/p2
+     HP swap.
+   - Targets: P1<->P2, P3->P2, P4->P1 at start. When your target goes down
+     you switch to the nearest living enemy (in pre_tick, deterministic).
+     Ghosts copy each player's real target.
+   - Team damage (friendly fire) toggle, F7, stored in
+     `match_data.emh.friendly_fire`. On: teammate pairs resolve hits too and
+     only the owner is safe from its own projectiles. Teammates never push
+     each other either way.
+   - Still to do: manual target picker, team-aware combo/hitstun scaling.
 5. **Modes and character select:** FFA vs teams, 2-4 players, a pick for every
    slot.
 6. **UI design pass with Umby:** HP bars, HUD, the move panels.

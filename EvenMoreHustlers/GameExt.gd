@@ -9,6 +9,9 @@ extends "res://game.gd"
 # - is_waiting_on_player() also waits on P3/P4.
 # - process_tick() opens a turn for everyone when any fighter becomes free,
 #   with the same "busy" rule vanilla uses for the other player.
+# - should_game_end() / end_game(): the match ends when a whole team is down
+#   (or on time), and the winner is the team still standing (or with more
+#   total HP on time-out).
 
 var emh_turn_open = false
 
@@ -85,7 +88,7 @@ func _emh_open_turn():
 		return
 
 	for g in hooks.extras:
-		if not is_instance_valid(g):
+		if not is_instance_valid(g) or hooks.is_down(g):
 			continue
 		if g in free:
 			g.busy_interrupt = false
@@ -95,8 +98,10 @@ func _emh_open_turn():
 	if p1.state_interruptable or p2.state_interruptable:
 		return  # vanilla handles p1/p2 this frame
 
-	_emh_force_turn(p1)
-	_emh_force_turn(p2)
+	if not hooks.is_down(p1):
+		_emh_force_turn(p1)
+	if not hooks.is_down(p2):
+		_emh_force_turn(p2)
 	p1_turn = true
 	p2_turn = true
 	game_paused = true
@@ -106,6 +111,58 @@ func _emh_open_turn():
 		emit_signal("player_actionable")
 	player_actionable = true
 	hooks.player_actionable(free[0])
+
+
+func should_game_end():
+	if not _emh_on():
+		return .should_game_end()
+	if current_tick > time:
+		return true
+	return hooks.team_down(1) or hooks.team_down(2)
+
+
+# Vanilla's end_game picks the winner by comparing p1.hp with p2.hp. We work
+# out the winning team ourselves and set p1/p2's HP just for that comparison,
+# then put the real values back.
+func end_game():
+	if not _emh_on() or game_finished:
+		return .end_game()
+	var winner = _emh_winning_team()
+	for f in hooks.extras:
+		if is_instance_valid(f):
+			f.game_over = true
+	var hp1 = p1.hp
+	var hp2 = p2.hp
+	if winner == 1:
+		p1.hp = 1
+		p2.hp = 0
+	elif winner == 2:
+		p1.hp = 0
+		p2.hp = 1
+	else:
+		p1.hp = 0
+		p2.hp = 0
+	.end_game()
+	p1.hp = hp1
+	p2.hp = hp2
+
+
+func _emh_winning_team():
+	var one_down = hooks.team_down(1)
+	var two_down = hooks.team_down(2)
+	if one_down and not two_down:
+		return 2
+	if two_down and not one_down:
+		return 1
+	if one_down and two_down:
+		return 0
+	var hp_one = hooks.team_hp(1)
+	var hp_two = hooks.team_hp(2)
+	if hp_one > hp_two:
+		return 1
+	if hp_two > hp_one:
+		return 2
+	return 0
 
 
 # Vanilla's rule for "the other player gets a turn too": if they're mid-move

@@ -7,6 +7,7 @@ A mod for [Your Only Move Is HUSTLE](https://store.steampowered.com/app/2212330/
 ## Controls (dev builds)
 
 - **F8**: toggle 2v2 for the next singleplayer match
+- **F7**: toggle team damage (friendly fire) for the next match
 - **Q / E**: swap the left / right move panel between teammates (P1/P3, P2/P4). Locking in also switches to your teammate automatically.
 
 ## Install (dev builds)

@@ -10,14 +10,17 @@ extends Node
 #
 # Dev controls (until we have real UI):
 #   F8  toggles 2v2 for the next singleplayer match.
+#   F7  toggles team damage (friendly fire) for the next match.
 
 const MOD_NAME = "EvenMoreHustlers"
-const MOD_VERSION = "0.3.2"
+const MOD_VERSION = "0.4.0"
 const TESTED_VERSIONS = ["1.10.0"]
 const TOGGLE_KEY = KEY_F8
+const FRIENDLY_FIRE_KEY = KEY_F7
 
 # "off" = vanilla 1v1, "teams" = 2v2
 var mode = "off"
+var friendly_fire = false
 var enabled = false
 
 var _checked_hooks = false
@@ -50,9 +53,14 @@ func _ready():
 func _input(event):
 	if not enabled:
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.scancode == TOGGLE_KEY:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	if event.scancode == TOGGLE_KEY:
 		mode = "off" if mode == "teams" else "teams"
 		_log("mode -> %s (applies to the next singleplayer match)" % mode)
+	elif event.scancode == FRIENDLY_FIRE_KEY:
+		friendly_fire = not friendly_fire
+		_log("team damage -> %s (applies to the next match)" % ("on" if friendly_fire else "off"))
 
 
 func is_teams_mode():
@@ -80,7 +88,7 @@ func _process(_delta):
 		return
 	var text = ""
 	if mode == "teams":
-		text = "EMH: 2v2 ON (F8)"
+		text = "EMH: 2v2 ON (F8)\nTeam dmg: %s (F7)" % ("on" if friendly_fire else "off")
 		_overlay_label.add_color_override("font_color", Color("8ad0ff"))
 	else:
 		text = "EMH: 1v1 (F8 = 2v2)"
@@ -90,7 +98,7 @@ func _process(_delta):
 		for n in [3, 4]:
 			var f = game.objs_map.get("P%d" % n)
 			if is_instance_valid(f):
-				text += "\nP%d  HP %d" % [n, f.hp]
+				text += "\nP%d  HP %d%s" % [n, max(f.hp, 0), "  (down)" if f.hp <= 0 else ""]
 	_overlay_label.text = text
 
 
