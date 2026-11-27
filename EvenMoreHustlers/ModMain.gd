@@ -13,7 +13,7 @@ extends Node
 #   F7  toggles team damage (friendly fire) for the next match.
 
 const MOD_NAME = "EvenMoreHustlers"
-const MOD_VERSION = "0.4.0"
+const MOD_VERSION = "0.4.1"
 const TESTED_VERSIONS = ["1.10.0"]
 const TOGGLE_KEY = KEY_F8
 const FRIENDLY_FIRE_KEY = KEY_F7
@@ -98,7 +98,9 @@ func _process(_delta):
 		for n in [3, 4]:
 			var f = game.objs_map.get("P%d" % n)
 			if is_instance_valid(f):
-				text += "\nP%d  HP %d%s" % [n, max(f.hp, 0), "  (down)" if f.hp <= 0 else ""]
+				var st = f.current_state()
+				var state_name = str(st.name) if st != null else "?"
+				text += "\nP%d  HP %d  %s%s" % [n, max(f.hp, 0), state_name, "  (down)" if f.hp <= 0 else ""]
 	_overlay_label.text = text
 
 

@@ -95,6 +95,9 @@ func _emh_open_turn():
 		else:
 			_emh_force_turn(g)
 
+	if not is_ghost:
+		_emh_log_turn(free)
+
 	if p1.state_interruptable or p2.state_interruptable:
 		return  # vanilla handles p1/p2 this frame
 
@@ -163,6 +166,33 @@ func _emh_winning_team():
 	if hp_two > hp_one:
 		return 2
 	return 0
+
+
+# Debug: one log line per turn listing who opened it and every fighter that
+# isn't free, with the state they're in. Used to track down fighters stuck
+# busy (e.g. a Miko copy frozen in one pose with only Hold/Continue).
+func _emh_log_turn(free):
+	var free_names = []
+	for f in free:
+		free_names.append(f.name)
+	var parts = []
+	for f in hooks.fighters:
+		if not is_instance_valid(f) or f in free:
+			continue
+		parts.append(_emh_describe(f))
+	print("[EMH] turn @%d free: %s | not free: %s" % [current_tick, str(free_names), PoolStringArray(parts).join("; ") if parts else "-"])
+
+
+func _emh_describe(f):
+	var st = f.current_state()
+	if st == null:
+		return "%s (no state)" % f.name
+	return "%s %s t%s/%s%s%s%s hitlag %s hp %s" % [
+		f.name, st.name, str(st.current_tick), str(st.get("anim_length")),
+		" endless" if st.get("endless") else "",
+		" ioot" if st.get("interruptible_on_opponent_turn") else "",
+		" down" if hooks.is_down(f) else "",
+		str(f.hitlag_ticks), str(f.hp)]
 
 
 # Vanilla's rule for "the other player gets a turn too": if they're mid-move
