@@ -87,6 +87,23 @@ using vanilla's own rule: the others either act, or get marked
 0 HP, and a downed fighter stays out for the rest of the match. FFA is the
 same rule with one fighter per team.
 
+## UI notes (for the design pass)
+
+Umby's direction, based on DBFZ and 2XKO:
+- **Stacked HP bars per side.** One teammate is "expanded" with the full
+  YOMIH stack: HP, super meter, burst, air options, and the character's own
+  extra UI (`player_extra_params_scene`, e.g. NinjaExtra, CowboyExtra). The
+  other gets a compact bar underneath.
+- **Swap button** flips which teammate is expanded.
+- Compact bars have to stay readable next to characters with big custom UI
+  (mod characters especially), so the compact version is HP plus the bare
+  minimum.
+- FFA reuses the same expanded/compact component.
+
+Vanilla HUD lives in `ui/HUD/HudLayer.gd`. It's hardwired to p1/p2 (health,
+trail, ghost health, burst, super, combo counter, air options, sadness,
+brace, initiative, and P1/P2 ActionButtons).
+
 ## Known issues (current build)
 
 - Throws on P3/P4: the thrower's `opponent` snaps back to its main opponent
