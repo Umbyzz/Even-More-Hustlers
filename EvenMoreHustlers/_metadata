@@ -1,0 +1,13 @@
+{
+  "name": "even_more_hustlers",
+  "friendly_name": "Even More Hustlers",
+  "description": "2-4 player matches for YOMI Hustle: free-for-all and teams, locally and online.",
+  "author": "Umby",
+  "version": "0.1.3",
+  "link": "",
+  "id": "",
+  "overwrites": false,
+  "requires": [""],
+  "client_side": false,
+  "priority": -1000
+}

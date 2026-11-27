@@ -1,6 +1,6 @@
 extends Node
 
-# Hustle 2v2 — entry point. ModLoader calls _init(modLoader) once at boot.
+# Even More Hustlers — entry point. ModLoader calls _init(modLoader) once at boot.
 #
 # Load order: priority -1000 in _metadata makes us load before other mods.
 # That matters because any mod that extends main.gd makes Godot preload
@@ -11,8 +11,8 @@ extends Node
 #
 # Version lock: the mod only switches itself on for game versions we've tested.
 
-const MOD_NAME = "Hustle2v2"
-const MOD_VERSION = "0.1.2"
+const MOD_NAME = "EvenMoreHustlers"
+const MOD_VERSION = "0.1.3"
 const TESTED_VERSIONS = ["1.10.0"]
 
 var enabled = false
@@ -27,7 +27,7 @@ func _init(modLoader):
 				% [base, str(TESTED_VERSIONS)])
 		return
 
-	modLoader.installScriptExtension("res://Hustle2v2/TeamGameHooks.gd")
+	modLoader.installScriptExtension("res://EvenMoreHustlers/MatchHooks.gd")
 
 	enabled = true
 	_log("v%s loaded on game version %s" % [MOD_VERSION, base])
@@ -59,11 +59,11 @@ func _on_node_added(node):
 	if _checked_hooks:
 		return
 	_checked_hooks = true
-	if node.get("hustle2v2_live") == true:
+	if node.get("emh_live") == true:
 		_log("self-check OK: match hooks are live" + (" (repaired stale scene)" if repaired else ""))
 	else:
 		_log("self-check FAILED: match hooks still aren't ours after repair")
 
 
 static func _log(msg):
-	print("[Hustle2v2] " + str(msg))
+	print("[EMH] " + str(msg))
