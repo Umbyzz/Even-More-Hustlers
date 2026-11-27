@@ -174,7 +174,7 @@ func _emh_winning_team():
 func _emh_log_turn(free):
 	var free_names = []
 	for f in free:
-		free_names.append(f.name)
+		free_names.append("%s>%s" % [f.name, f.opponent.name if is_instance_valid(f.opponent) else "?"])
 	var parts = []
 	for f in hooks.fighters:
 		if not is_instance_valid(f) or f in free:
@@ -187,8 +187,9 @@ func _emh_describe(f):
 	var st = f.current_state()
 	if st == null:
 		return "%s (no state)" % f.name
-	return "%s %s t%s/%s%s%s%s hitlag %s hp %s" % [
-		f.name, st.name, str(st.current_tick), str(st.get("anim_length")),
+	return "%s>%s %s t%s/%s%s%s%s hitlag %s hp %s" % [
+		f.name, f.opponent.name if is_instance_valid(f.opponent) else "?",
+		st.name, str(st.current_tick), str(st.get("anim_length")),
 		" endless" if st.get("endless") else "",
 		" ioot" if st.get("interruptible_on_opponent_turn") else "",
 		" down" if hooks.is_down(f) else "",

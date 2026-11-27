@@ -87,10 +87,27 @@ instead of rewriting it:
   fixes the MultiHustle "grab hits a non-target" class of bugs.
 - projectiles: the own-team check uses team instead of `id`
 
-**Manual targeting.** Homing projectiles and teleport moves aim at
+**Manual targeting** (v0.5.0). Homing projectiles and teleport moves aim at
 `opponent`, so letting a player pick their target (instead of nearest enemy)
-redirects those moves for free. UI: a target picker next to the move panel.
-The pick is sent with the action data so replays and online stay in sync.
+redirects those moves for free. How it works:
+- UI: a target button under each side's swap button ("A  P1 > P2", D on the
+  right). Click or A/D cycles through the living enemies of whoever's panel
+  is showing. Disabled once locked in or while busy (mid-move).
+- On lock-in TeamUI writes `extra["emh_target"] = <player number>` into the
+  move's `extra` dict. The fighter holds that same dict, vanilla records it
+  in `ReplayManager.frames`, and online would send it, so replays and undo
+  get the pick for free. Vanilla ignores unknown extra keys.
+- MatchHooks `_apply_picked_targets` (pre_tick) reads the extra the fighter
+  is about to process (live `queued_extra`, the replay frame at
+  `current_tick + 1` in playback, or the buffer) and sets `opponent`, so the
+  move starts already aimed at the new target. Invalid picks (downed, self,
+  teammate with team damage off) are ignored.
+- Ghosts use the not-yet-committed pick from TeamUI (`target_pick`), so the
+  preview goes at the new target. Changing target restarts the ghost.
+- Grabs: after any pair resolves, if a throw or throw tech got queued, the
+  two stay each other's `opponent` (ThrowState reads it for the whole
+  throw). Nobody retargets mid-throw (`_is_grappling`). Vanilla's own P1-P2
+  pass is bound P1<->P2 the same way, since P1 may be aiming at P4.
 Umby will collect example characters/moves to test with.
 
 **Turns.** When any fighter becomes actionable, every fighter gets a turn,
@@ -160,14 +177,14 @@ brace, initiative, and P1/P2 ActionButtons).
 
 ## Known issues (current build)
 
-- Throws on P3/P4: the thrower's `opponent` snaps back to its main opponent
-  after the pair resolves, so a grab may animate against the wrong fighter.
-  This gets fixed with dynamic targeting (milestone 4).
 - Projectile-vs-projectile clashes use vanilla's `(id % 2) + 1` rule, so some
   cross-team clashes involving P3/P4 objects are one-sided.
 - Combo counters/resets still follow vanilla's P1-P2 logic.
 - Two attackers on one target each keep their own combo scaling, so 2-on-1
-  juggles can go very long (suspected cause of a Miko "softlock" report).
+  juggles can go very long. Not planned for now: vanilla's DI already flings
+  you further the longer a combo runs (Umby's call).
+- No in-world marker for who's targeting whom yet; only the target buttons
+  and the ghost preview show it.
 - Replays saved from a 2v2 match will play wrong for people without the mod.
 - **Mod characters that look up their own UI by player number crash as
   P3/P4.** Example: Captain asks for `/root/Main/%P3ActionButtons`, which
@@ -212,7 +229,12 @@ brace, initiative, and P1/P2 ActionButtons).
      up in another state. The camera follows the middle of every living
      fighter (via `camera.focused_object` = CameraFocus when nothing else
      holds focus).
-   - Still to do: manual target picker, team-aware combo/hitstun scaling.
+   - v0.5.0 (testing): manual target picker (see Core approach). Grabs keep
+     the thrower and victim locked onto each other, which fixes grabs
+     animating against the wrong fighter. The per-turn log shows targets
+     (`P1>P4`), and `replay_dump.py --turns` shows picks (`Move>P4`).
+   - Team-aware combo scaling: dropped for now (vanilla DI handles long
+     combos).
 5. **Modes and character select:** FFA vs teams, 2-4 players, a pick for every
    slot.
 6. **UI design pass with Umby:** HP bars, HUD, the move panels.

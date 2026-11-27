@@ -5,7 +5,8 @@ Usage:
     python tools/replay_dump.py path/to/file.replay --turns
 
 --turns prints one line per turn tick with every player's action, which is
-the quickest way to see what happened in a 2v2 test match.
+the quickest way to see what happened in a 2v2 test match. A manual target
+pick shows as "Move>P4".
 """
 import struct, sys, json
 # Minimal Godot 3 Variant (marshalls.cpp) decoder for File.store_var output.
@@ -50,8 +51,13 @@ if __name__ == '__main__':
         ids = sorted(k for k in frames if k.isdigit())
         print('characters:', v.get('selected_characters'), 'emh:', v.get('emh'))
         ticks = sorted({int(t) for i in ids for t in frames[i]})
+        def cell(inp):
+            if not inp:
+                return '-'
+            s = str(inp.get('action', '-'))
+            target = (inp.get('extra') or {}).get('emh_target')
+            return s if target is None else '%s>P%s' % (s, target)
         for t in ticks:
-            row = [(frames[i].get(str(t)) or {}).get('action', '-') for i in ids]
-            print(t, row)
+            print(t, [cell(frames[i].get(str(t))) for i in ids])
     else:
         json.dump(v, sys.stdout, indent=1, default=str)

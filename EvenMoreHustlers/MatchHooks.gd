@@ -11,6 +11,10 @@ extends "res://GameHooks.gd"
 # - p1/p2 stay the "primary" fighters, so vanilla and mod code that only knows
 #   p1/p2 keeps working. Turn logic for all four lives in GameExt.gd.
 #
+# Targets: each fighter's `opponent` is its target. Players pick it per move
+# (TeamUI writes it into the move's extra, _apply_picked_targets applies it),
+# and when a target goes down _retarget picks the nearest living enemy.
+#
 # Hit resolution reuses vanilla: for every enemy pair that includes P3 or P4
 # we call game.apply_hitboxes([a, b]) ourselves, right before vanilla resolves
 # the P1-P2 pair. Hitboxes remember who they've hit (hit_objects), so running
@@ -36,6 +40,7 @@ var _extra_pairs = []      # pairs vanilla doesn't resolve hits for
 var _collision_pairs = []  # enemy pairs (incl. an extra) that push apart
 var friendly_fire = false
 var _in_pair = false
+var _vanilla_pair = null   # P1-P2 binding while vanilla resolves their hits
 var _ghost_synced = false
 var _camera_focus = null
 
@@ -226,6 +231,7 @@ func pre_tick():
 		return
 	if game.is_ghost and not _ghost_synced and game.current_tick >= 0:
 		_sync_ghost()
+	_apply_picked_targets()
 	_retarget()
 
 
@@ -261,6 +267,14 @@ func _sync_ghost():
 			var target = game.objs_map.get(rf.opponent.name)
 			if is_instance_valid(target):
 				gf.opponent = target
+	# The target each player has picked this turn but not committed yet, so
+	# the preview shows the move going at the new target.
+	if ui != null:
+		for n in [1, 2, 3, 4]:
+			var gf = game.objs_map.get("P%d" % n)
+			var gt = game.objs_map.get("P%d" % ui.target_pick(n))
+			if is_instance_valid(gf) and not _is_grappling(gf) and is_valid_target(gf, gt):
+				gf.opponent = gt
 
 
 # Vanilla has just ticked p1/p2 and pushed them apart. Tick the extras at the
@@ -294,17 +308,74 @@ func pre_apply_hitboxes(players):
 			_apply_pair_hitboxes(pair[0], pair[1])
 	_in_pair = false
 
+	# Vanilla resolves P1-P2 right after this hook. With manual targets P1 may
+	# be aiming at P4 while P2 hits it, so bind P1<->P2 for that pass too.
+	_vanilla_pair = null
+	if not is_down(game.p1) and not is_down(game.p2):
+		_vanilla_pair = _bind_pair(game.p1, game.p2)
+
+
+func post_apply_hitboxes(players):
+	.post_apply_hitboxes(players)
+	if not emh_active or _in_pair or _vanilla_pair == null:
+		return
+	_unbind_pair(_vanilla_pair)
+	_vanilla_pair = null
+
 
 func _apply_pair_hitboxes(a, b):
-	# While this pair resolves, they're each other's opponent, so hit reactions
-	# and knockback point the right way.
-	var a_opp = a.opponent
-	var b_opp = b.opponent
+	var bind = _bind_pair(a, b)
+	game.apply_hitboxes([a, b])
+	_unbind_pair(bind)
+
+
+# While a pair resolves, they're each other's opponent, so hit reactions and
+# knockback point the right way. Afterwards everyone goes back to their own
+# target, unless a grab connected (or got teched): ThrowState and ThrowTech
+# keep reading `opponent` for the rest of the throw, so the two stay locked
+# onto each other.
+func _bind_pair(a, b):
+	var bind = {
+		"a": a, "b": b,
+		"a_opp": a.opponent, "b_opp": b.opponent,
+		"a_throw": _queued_throw(a), "b_throw": _queued_throw(b),
+	}
 	a.opponent = b
 	b.opponent = a
-	game.apply_hitboxes([a, b])
-	a.opponent = a_opp
-	b.opponent = b_opp
+	return bind
+
+
+func _unbind_pair(bind):
+	var a = bind["a"]
+	var b = bind["b"]
+	var a_grabbed = bind["a_throw"] == "" and _queued_throw(a) != ""
+	var b_grabbed = bind["b_throw"] == "" and _queued_throw(b) != ""
+	if a_grabbed or b_grabbed:
+		return
+	a.opponent = bind["a_opp"]
+	b.opponent = bind["b_opp"]
+
+
+# Name of the throw (or throw tech) this fighter has queued for next tick,
+# or "" if none.
+func _queued_throw(f):
+	var sm = f.get("state_machine")
+	if sm == null or sm.queued_states.empty():
+		return ""
+	var state_name = str(sm.queued_states[-1])
+	if state_name == "ThrowTech":
+		return state_name
+	var state = sm.states_map.get(state_name)
+	if state != null and state is ThrowState:
+		return state_name
+	return ""
+
+
+# Mid-throw (either side): retargeting now would make the throw move the
+# wrong fighter.
+func _is_grappling(f):
+	var st = f.current_state()
+	return st != null and (st is ThrowState or st.name == "Grabbed")
 
 
 # Vanilla only knows "my own projectile can't hit me". Mark every teammate as
@@ -422,6 +493,50 @@ func _update_downed():
 				f.change_state("Knockdown")
 
 
+# Who `f` may aim at: any living enemy, or with team damage on, any living
+# fighter but itself.
+func is_valid_target(f, t):
+	if not is_instance_valid(f) or not is_instance_valid(t) or t == f or is_down(t):
+		return false
+	if not (t in fighters):
+		return false
+	return friendly_fire or _team(t) != _team(f)
+
+
+# Manual targeting. The move panel adds the picked target to the move's
+# `extra` ("emh_target": player number) when it locks in. extra is part of
+# the recorded input, so replays, undo resims and (later) online all see the
+# same pick. Applied right before the move starts, so the move itself (homing,
+# teleports, facing) already goes at the new target.
+func _apply_picked_targets():
+	var tick = game.current_tick + 1  # vanilla bumps current_tick after pre_tick
+	for f in fighters:
+		if not is_instance_valid(f) or is_down(f) or _is_grappling(f):
+			continue
+		var extra = _upcoming_extra(f, tick)
+		if not extra is Dictionary or not extra.has("emh_target"):
+			continue
+		var target = game.objs_map.get("P%d" % int(extra["emh_target"]))
+		if is_valid_target(f, target):
+			f.opponent = target
+
+
+# The extra this fighter's tick_before is about to process, picked the same
+# way vanilla picks it (live input, replay input, then the buffer).
+func _upcoming_extra(f, tick):
+	var extra = f.queued_extra
+	if ReplayManager.playback:
+		extra = null
+		var frames = ReplayManager.frames.get(f.id)
+		if frames is Dictionary and frames.has(tick):
+			var input = frames[tick]
+			if input is Dictionary:
+				extra = input.get("extra")
+	if f.use_buffer and f.buffered_input is Dictionary and f.buffered_input.has("extra"):
+		extra = f.buffered_input["extra"]
+	return extra
+
+
 # When a fighter's target goes down, it switches to the nearest living enemy
 # (ties go to the lower player number). Runs in pre_tick of every game, so
 # it happens on the same tick everywhere.
@@ -430,7 +545,7 @@ func _retarget():
 		if not is_instance_valid(f) or is_down(f):
 			continue
 		var current = f.opponent
-		if is_instance_valid(current) and not is_down(current) and _team(current) != _team(f):
+		if is_valid_target(f, current) or _is_grappling(f):
 			continue
 		var best = null
 		var best_dist = 0

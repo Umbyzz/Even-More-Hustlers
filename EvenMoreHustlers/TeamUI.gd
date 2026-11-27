@@ -10,6 +10,11 @@ extends Node
 #     to pick
 #   - Q swaps the left side, E swaps the right side (or click the swap buttons)
 #
+# Targets: under each swap button sits a target button for the fighter whose
+# panel is showing. A (left) / D (right) or a click cycles through the living
+# enemies. The pick goes into the move's `extra` as "emh_target" when it
+# locks in; MatchHooks applies it inside the sim, so replays and undo agree.
+#
 # HUD slots: modded characters look up their own UI by player number
 # (P3Portrait, P3HealthBar, ...). We add hidden, script-less copies of every
 # P1/P2 HUD node renamed to P3/P4, so those lookups find something instead of
@@ -17,6 +22,7 @@ extends Node
 
 const PANEL_SCENE = "res://ui/ActionSelector/ActionButtons.tscn"
 const SWAP_KEYS = {1: KEY_Q, 2: KEY_E}
+const TARGET_KEYS = {1: KEY_A, 2: KEY_D}
 const SWAP_ANCHOR_X = 320  # screen center in the game's 640x360 space
 const SWAP_Y = 262
 
@@ -25,11 +31,13 @@ var game = null
 var panels = {}            # id (1-4) -> ActionButtons
 var shown = {1: 1, 2: 2}   # side -> id whose panel is visible
 var ghost_actions = {}     # id -> {action, data, extra}
+var picks = {}             # id -> picked target id, for the open turn
 
 var _turn_tick = -9999
 var _turn_open = false
 var _layer = null
 var _swap_buttons = {}
+var _target_buttons = {}
 var _nodes_built = false
 
 
@@ -58,6 +66,7 @@ func ensure_nodes():
 		panels[4] = p4_panel
 	for n in panels:
 		panels[n].connect("turn_ended", self, "_on_turn_ended", [n])
+		panels[n].connect("action_selected", self, "_on_panel_action_selected", [n])
 	for n in [3, 4]:
 		if panels.has(n):
 			panels[n].connect("action_clicked", self, "_on_extra_action_clicked", [n])
@@ -161,13 +170,18 @@ func _build_swap_buttons():
 	add_child(_layer)
 	var game_theme = load("res://theme.tres")
 	for side in [1, 2]:
-		var button = Button.new()
-		button.theme = game_theme  # the game's pixel font, crisp at native size
-		button.focus_mode = Control.FOCUS_NONE
-		button.connect("pressed", self, "toggle_side", [side])
-		button.hide()
-		_layer.add_child(button)
-		_swap_buttons[side] = button
+		_swap_buttons[side] = _make_button(game_theme, "toggle_side", side)
+		_target_buttons[side] = _make_button(game_theme, "cycle_target", side)
+
+
+func _make_button(game_theme, method, side):
+	var button = Button.new()
+	button.theme = game_theme  # the game's pixel font, crisp at native size
+	button.focus_mode = Control.FOCUS_NONE
+	button.connect("pressed", self, method, [side])
+	button.hide()
+	_layer.add_child(button)
+	return button
 
 
 # --- per match ---
@@ -197,6 +211,7 @@ func setup(game_, extras):
 	if not game.is_connected("simulation_continue", self, "_on_simulation_continue"):
 		game.connect("simulation_continue", self, "_on_simulation_continue")
 	ghost_actions.clear()
+	picks.clear()
 	_turn_tick = -9999
 	_turn_open = false
 	shown = {1: 1, 2: 2}
@@ -242,12 +257,15 @@ func _on_player_actionable():
 		var primary_done = not primary.get("active") or (is_instance_valid(primary_fighter) and primary_fighter.dummy)
 		if primary_done and mate.get("active"):
 			shown[side] = side + 2
+	_reset_picks()
 	_turn_open = true
 	_refresh_visibility()
 
 
 func _on_simulation_continue():
 	ghost_actions.clear()
+	# Every pick was already written into its move when it locked in.
+	picks.clear()
 	if _turn_open:
 		_turn_open = false
 		_update_swap_buttons()
@@ -330,6 +348,7 @@ func _update_swap_buttons():
 		# Just left / right of the Lock In column in the middle of the screen.
 		var x = SWAP_ANCHOR_X - 2 - button.rect_size.x if side == 1 else SWAP_ANCHOR_X + 2
 		button.rect_position = Vector2(x, SWAP_Y)
+	_update_target_buttons()
 
 
 func _tab_label(n):
@@ -350,6 +369,9 @@ func _input(event):
 			if event.scancode == SWAP_KEYS[side]:
 				toggle_side(side)
 				get_tree().set_input_as_handled()
+			elif event.scancode == TARGET_KEYS[side]:
+				cycle_target(side)
+				get_tree().set_input_as_handled()
 
 
 func _process(_delta):
@@ -357,6 +379,95 @@ func _process(_delta):
 	# so keep the swap button labels fresh while a turn is open.
 	if _turn_open:
 		_update_swap_buttons()
+
+
+# --- targets ---
+
+# Each turn starts with every fighter's pick on its current target.
+func _reset_picks():
+	picks.clear()
+	for n in panels:
+		var f = panels[n].get("fighter")
+		if is_instance_valid(f) and is_instance_valid(f.opponent):
+			picks[n] = int(f.opponent.id)
+
+
+# The target fighter n has picked this turn, or 0. Ghost games read this so
+# the preview already goes at the new target.
+func target_pick(n):
+	if not _turn_open:
+		return 0
+	return int(picks.get(n, 0))
+
+
+# Living fighters that fighter n may aim at, in player order.
+func _target_options(n):
+	var options = []
+	if not is_emh_match():
+		return options
+	var f = game.get_player(n)
+	for g in game.hooks.fighters:
+		if game.hooks.is_valid_target(f, g):
+			options.append(int(g.id))
+	return options
+
+
+# Can fighter n still change target this turn? Not once locked in, and not
+# while busy (mid-move): a throw in progress, for one, keeps its target.
+func _can_retarget(n):
+	var panel = panels.get(n)
+	if not _turn_open or panel == null or _is_out(n):
+		return false
+	if not panel.get("active") or panel.get("locked_in"):
+		return false
+	var f = panel.get("fighter")
+	return is_instance_valid(f) and not f.busy_interrupt
+
+
+func cycle_target(side):
+	var n = shown.get(side, side)
+	if not _can_retarget(n):
+		return
+	var options = _target_options(n)
+	if options.size() < 2:
+		return
+	var i = options.find(int(picks.get(n, 0)))
+	picks[n] = options[(i + 1) % options.size()]
+	_update_target_buttons()
+	if main != null and main.has_method("start_ghost"):
+		main.start_ghost()
+
+
+# Lock-in: write the pick into the move's extra. The fighter holds the same
+# dictionary (and online would send it right after), so this is the input
+# that gets recorded.
+func _on_panel_action_selected(_action, _data, extra, n):
+	if not is_emh_match() or not extra is Dictionary:
+		return
+	if picks.has(n):
+		extra["emh_target"] = int(picks[n])
+
+
+func _update_target_buttons():
+	for side in [1, 2]:
+		var button = _target_buttons.get(side)
+		if button == null:
+			continue
+		var n = shown.get(side, side)
+		var pick = int(picks.get(n, 0))
+		var usable = _turn_open and not _is_out(n) and pick > 0
+		button.visible = usable
+		if not usable:
+			continue
+		button.disabled = not _can_retarget(n) or _target_options(n).size() < 2
+		var key = "A" if side == 1 else "D"
+		var text = "%s  P%d > P%d" % [key, n, pick]
+		if button.text != text:
+			button.text = text
+			button.rect_size = button.get_combined_minimum_size()
+		# Right under the swap button, same alignment.
+		var x = SWAP_ANCHOR_X - 2 - button.rect_size.x if side == 1 else SWAP_ANCHOR_X + 2
+		button.rect_position = Vector2(x, SWAP_Y + button.rect_size.y + 2)
 
 
 # --- ghost (prediction) ---

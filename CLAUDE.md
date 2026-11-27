@@ -15,8 +15,8 @@ known issues and milestones. Keep it up to date when something changes.
     camera focus.
   - `GameExt.gd` extends `res://game.gd`: `get_player(3/4)`, turn logic for
     four fighters, team KO / winner, per-turn debug log.
-  - `TeamUI.gd`: P3/P4 move panels, swap logic (Q/E), hidden P3/P4 HUD node
-    copies for modded characters.
+  - `TeamUI.gd`: P3/P4 move panels, swap logic (Q/E), target picker (A/D),
+    hidden P3/P4 HUD node copies for modded characters.
   - `CameraFocus.gd`: camera target = middle of living fighters.
 - `tools/replay_dump.py`: decode a `.replay` (`--turns` for a per-turn table).
 - `build.ps1` (Windows, `-Deploy` copies to the mods folder) / `build.sh`.
@@ -28,6 +28,11 @@ known issues and milestones. Keep it up to date when something changes.
   rotated to `godot_<date>.log`, only 5 kept)
 - Replays: `%APPDATA%\YourOnlyMoveIsHUSTLE\replay\`
 - Workshop mods: `M:\SteamLibrary\steamapps\workshop\content\2212330\<id>\*.zip`
+- Reference source clone: `M:\Github\hustle-ref` (shallow, read-only).
+- `git` isn't on PATH; GitHub Desktop's copy works:
+  `%LOCALAPPDATA%\GitHubDesktop\app-<version>\resources\app\git\cmd\git.exe`.
+- Python 3.12 with gdtoolkit 3 is installed (`gdparse` needs
+  `setuptools<81` for `pkg_resources`).
 - Umby runs ~190 mods. When something breaks, check whether it's ours by
   grepping the log for `[EMH]` and for errors mentioning `EvenMoreHustlers`.
 
@@ -37,7 +42,8 @@ known issues and milestones. Keep it up to date when something changes.
 2. Umby restarts the game (mods only load at startup), presses F8 for 2v2,
    plays a match, saves the replay (Esc → save replay).
 3. Read the log: `[EMH] turn @<tick> free: [...] | not free: ...` lines show
-   who opened each turn and the state/HP of everyone else.
+   who opened each turn, everyone's target (`P1>P4`) and the state/HP of
+   everyone else.
 4. `python tools/replay_dump.py <replay> --turns` shows every player's
    picked move per turn.
 
