@@ -4,6 +4,9 @@ extends "res://GameHooks.gd"
 # it logs when a real (non-ghost) match starts and ends. Team logic lands here
 # and in the game.gd extension next.
 
+# Marker so ModMain's self-check can tell this script is the live one.
+var hustle2v2_live = true
+
 
 func game_started(match_data):
 	.game_started(match_data)

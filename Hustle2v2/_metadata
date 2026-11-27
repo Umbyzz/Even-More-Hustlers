@@ -3,11 +3,11 @@
   "friendly_name": "Hustle 2v2",
   "description": "Team battles for YOMI Hustle: 2v2 locally and online.",
   "author": "Umby",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "link": "",
   "id": "",
   "overwrites": false,
   "requires": [""],
   "client_side": false,
-  "priority": 0
+  "priority": -1000
 }
