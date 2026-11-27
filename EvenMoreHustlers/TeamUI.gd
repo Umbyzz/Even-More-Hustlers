@@ -10,8 +10,8 @@ extends Node
 #     to pick
 #   - Q swaps the left side, E swaps the right side (or click the swap buttons)
 #
-# Targets: under each swap button sits a target button for the fighter whose
-# panel is showing. A (left) / D (right) or a click cycles through the living
+# Targets: next to each swap button sits a target button for the fighter
+# whose panel is showing. A (left) / D (right) or a click cycles through the living
 # enemies. The pick goes into the move's `extra` as "emh_target" when it
 # locks in; MatchHooks applies it inside the sim, so replays and undo agree.
 #
@@ -345,10 +345,54 @@ func _update_swap_buttons():
 		if button.text != text:
 			button.text = text
 			button.rect_size = button.get_combined_minimum_size()
-		# Just left / right of the Lock In column in the middle of the screen.
-		var x = SWAP_ANCHOR_X - 2 - button.rect_size.x if side == 1 else SWAP_ANCHOR_X + 2
-		button.rect_position = Vector2(x, SWAP_Y)
 	_update_target_buttons()
+	_layout_buttons()
+
+
+# One row just above the Lock In buttons, growing outwards from the middle:
+#   [A target][Q swap] | [E swap][D target]
+# The Lock In column moves with the panel's height (a busy panel is short),
+# so the row follows the shown panels' Lock In button.
+func _layout_buttons():
+	var row_h = 0
+	for side in [1, 2]:
+		for button in [_swap_buttons.get(side), _target_buttons.get(side)]:
+			if button != null and button.visible:
+				row_h = max(row_h, button.rect_size.y)
+	if row_h == 0:
+		return
+	var y = SWAP_Y
+	var lock_top = _lock_in_top()
+	if lock_top != null:
+		y = lock_top - row_h - 2
+	for side in [1, 2]:
+		var x = SWAP_ANCHOR_X - 2 if side == 1 else SWAP_ANCHOR_X + 2
+		for button in [_swap_buttons.get(side), _target_buttons.get(side)]:
+			if button == null or not button.visible:
+				continue
+			if side == 1:
+				x -= button.rect_size.x
+				button.rect_position = Vector2(x, y)
+				x -= 2
+			else:
+				button.rect_position = Vector2(x, y)
+				x += button.rect_size.x + 2
+
+
+# Top edge of the highest Lock In button among the shown panels, or null.
+func _lock_in_top():
+	var top = null
+	for side in [1, 2]:
+		var panel = panels.get(shown.get(side, side))
+		if panel == null or not panel.is_visible_in_tree():
+			continue
+		var lock_in = panel.get_node_or_null("%SelectButton")
+		if lock_in == null or not lock_in.is_visible_in_tree():
+			continue
+		var y = lock_in.get_global_rect().position.y
+		if top == null or y < top:
+			top = y
+	return top
 
 
 func _tab_label(n):
@@ -434,6 +478,7 @@ func cycle_target(side):
 	var i = options.find(int(picks.get(n, 0)))
 	picks[n] = options[(i + 1) % options.size()]
 	_update_target_buttons()
+	_layout_buttons()
 	if main != null and main.has_method("start_ghost"):
 		main.start_ghost()
 
@@ -465,9 +510,6 @@ func _update_target_buttons():
 		if button.text != text:
 			button.text = text
 			button.rect_size = button.get_combined_minimum_size()
-		# Right under the swap button, same alignment.
-		var x = SWAP_ANCHOR_X - 2 - button.rect_size.x if side == 1 else SWAP_ANCHOR_X + 2
-		button.rect_position = Vector2(x, SWAP_Y + button.rect_size.y + 2)
 
 
 # --- ghost (prediction) ---

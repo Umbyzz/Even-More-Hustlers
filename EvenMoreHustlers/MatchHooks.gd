@@ -24,6 +24,9 @@ extends "res://GameHooks.gd"
 var emh_live = true
 
 const SPAWN_SPACING = 64
+# Hitlag a move gives its own target in one go that counts as a cutscene.
+# Vanilla hits top out at 25; Hope's Saiya Storm adds 74.
+const CUTSCENE_HITLAG = 40
 # States a downed fighter may be in. Anything else (TechRoll, Getup, a move)
 # gets sent straight back to Knockdown once they're on the ground.
 const DOWN_STATES = ["Knockdown", "HurtGrounded", "HurtAerial", "WallSlam", "Grabbed"]
@@ -43,6 +46,10 @@ var _in_pair = false
 var _vanilla_pair = null   # P1-P2 binding while vanilla resolves their hits
 var _ghost_synced = false
 var _camera_focus = null
+var _base_stances = {}     # id -> stance before init, see _skip_intro
+var _cutscene = null       # {causer, victim, kind, state} while one plays
+var _freeze_streaks = {}   # "P1>P2" -> ticks in a row P1 topped up P2's hitlag
+var _hitlag_snap = {}      # fighter name -> hitlag at the start of the tick
 
 
 # --- lifecycle ---
@@ -160,6 +167,9 @@ func _spawn_fighter(n, char_name, match_data):
 	if not Global.name_paths.has(char_name):
 		return null
 	var f = load(Global.name_paths[char_name]).instance()
+	# The stance the character starts in before its intro state runs (intros
+	# can switch it, e.g. Hope's Start state sets "Intro"), see _skip_intro.
+	_base_stances[n] = str(f.get("stance"))
 	f.connect("parried", game, "on_parry", [f])
 	f.connect("clashed", game, "on_clash")
 	f.connect("blocked_melee_attack", game, "on_block", [f])
@@ -207,7 +217,9 @@ func _spawn_fighter(n, char_name, match_data):
 # and waits for "the other player" to push it into the next stage. A teammate
 # never gets pushed and stays stuck in the intro all match (busy every turn).
 # So extras skip their intro and start standing (or falling, if the match
-# starts in the air).
+# starts in the air), back in the stance the intro would have left them in.
+# Hope's intro sets stance "Intro" and only its last frame sets "Normal";
+# skipping that left P3/P4 with just the few "any stance" moves.
 func _skip_intro(f):
 	var sm = f.get("state_machine")
 	if sm == null or not sm.get("states_map") is Dictionary:
@@ -215,12 +227,13 @@ func _skip_intro(f):
 	var target = "Wait" if f.is_grounded() else "Fall"
 	if not sm.states_map.has(target):
 		target = "Wait"
-	if not sm.states_map.has(target):
-		return
-	var current = f.current_state()
-	if current != null and current.name == target:
-		return
-	f.change_state(target)
+	if sm.states_map.has(target):
+		var current = f.current_state()
+		if current == null or current.name != target:
+			f.change_state(target)
+	var base_stance = _base_stances.get(int(f.id), "")
+	if base_stance != "" and str(f.get("stance")) != base_stance:
+		f.change_stance_to(base_stance)
 
 
 # --- per tick ---
@@ -233,6 +246,7 @@ func pre_tick():
 		_sync_ghost()
 	_apply_picked_targets()
 	_retarget()
+	_hitlag_snap = _hitlag_snapshot()
 
 
 # Vanilla copy_to only copies p1/p2 into a fresh ghost game. The first time
@@ -275,6 +289,17 @@ func _sync_ghost():
 			var gt = game.objs_map.get("P%d" % ui.target_pick(n))
 			if is_instance_valid(gf) and not _is_grappling(gf) and is_valid_target(gf, gt):
 				gf.opponent = gt
+	# A cutscene already playing in the real match keeps playing here.
+	var real_hooks = real.get("hooks")
+	if real_hooks == null or real_hooks.get("emh_active") != true:
+		return
+	_freeze_streaks = real_hooks._freeze_streaks.duplicate()
+	var c = real_hooks._cutscene
+	if c is Dictionary and is_instance_valid(c["causer"]) and is_instance_valid(c["victim"]):
+		var gc = game.objs_map.get(c["causer"].name)
+		var gv = game.objs_map.get(c["victim"].name)
+		if is_instance_valid(gc) and is_instance_valid(gv):
+			_cutscene = {"causer": gc, "victim": gv, "kind": c["kind"], "state": c["state"]}
 
 
 # Vanilla has just ticked p1/p2 and pushed them apart. Tick the extras at the
@@ -283,6 +308,10 @@ func pre_apply_hitboxes(players):
 	.pre_apply_hitboxes(players)
 	if not emh_active or _in_pair:
 		return
+
+	# Hitlag P1/P2 handed out while ticking (objects ticked here too).
+	var added_main = _hitlag_added(_hitlag_snap, [game.p1, game.p2])
+	var snap = _hitlag_snapshot()
 
 	for f in extras:
 		f.current_tick = game.current_tick
@@ -293,6 +322,9 @@ func pre_apply_hitboxes(players):
 		f.update_advantage()
 	for f in extras:
 		f.tick()
+
+	_track_cutscene([[[game.p1, game.p2], added_main], [extras, _hitlag_added(snap, extras)]])
+	_hold_bystanders()
 
 	_update_downed()
 
@@ -448,6 +480,141 @@ func object_spawned(obj):
 	# Vanilla's get_player() only knows ids 1 and 2.
 	if obj.get("fighter_owner") == null and game.objs_map.has("P%d" % obj.id):
 		obj.fighter_owner = game.objs_map["P%d" % obj.id]
+
+
+# --- cutscenes ---
+
+# Cinematic moves freeze their target by piling hitlag on `opponent`:
+# Hope's Saiya Storm adds 74 at once, the Angry Kame finisher 600, and time
+# stops top it up by 1 every tick. They only know about one opponent, so in
+# 2v2 everyone else kept fighting through the cinematic (opening turns every
+# few ticks, and Hope's projectile freeze stranded their projectiles: P3's
+# Kamehameha ended before its frozen beam ever fired). So while a fighter
+# freezes its target like that, the bystanders and their projectiles are
+# held too. Ordinary hits don't count: their hitlag comes from hit
+# resolution, which happens after we measure.
+#
+# kind "dump": CUTSCENE_HITLAG+ added at once. Over when the causer leaves
+#   that state or the target's hitlag runs out.
+# kind "stop": hitlag added three ticks in a row (a time stop; vanilla only
+#   ever adds a little to itself, once or twice). Over on the first tick it
+#   isn't topped up.
+
+func _hitlag_snapshot():
+	var snap = {}
+	for f in fighters:
+		if is_instance_valid(f):
+			snap[f.name] = int(f.hitlag_ticks)
+	return snap
+
+
+# Hitlag added to each fighter since `snap`. Fighters in `ticked` counted
+# their own hitlag down by one in between.
+func _hitlag_added(snap, ticked):
+	var added = {}
+	for f in fighters:
+		if not is_instance_valid(f) or not snap.has(f.name):
+			continue
+		var expected = int(snap[f.name])
+		if f in ticked and expected > 0:
+			expected -= 1
+		var amount = int(f.hitlag_ticks) - expected
+		if amount > 0:
+			added[f.name] = amount
+	return added
+
+
+# windows: [[fighters that ticked, hitlag added meanwhile], ...]
+func _track_cutscene(windows):
+	var topped = {}
+	for w in windows:
+		var added = w[1]
+		for victim_name in added:
+			var victim = game.objs_map.get(victim_name)
+			var causer = _freeze_causer(victim, w[0])
+			if causer == null:
+				continue
+			var key = "%s>%s" % [causer.name, victim.name]
+			topped[key] = true
+			if int(added[victim_name]) >= CUTSCENE_HITLAG:
+				_start_cutscene(causer, victim, "dump")
+			elif int(_freeze_streaks.get(key, 0)) >= 2:
+				_start_cutscene(causer, victim, "stop")
+	var streaks = {}
+	for key in topped:
+		streaks[key] = int(_freeze_streaks.get(key, 0)) + 1
+	_freeze_streaks = streaks
+	if _cutscene != null and _cutscene_over(topped):
+		_end_cutscene()
+
+
+# Who froze `victim`: a fighter that ticked in the same window and is aiming
+# at it. A throw's release hit isn't a cutscene.
+func _freeze_causer(victim, ticked):
+	if not is_instance_valid(victim):
+		return null
+	var best = null
+	for f in ticked:
+		if not is_instance_valid(f) or f == victim or is_down(f) or f.opponent != victim:
+			continue
+		if _is_grappling(f):
+			continue
+		if best == null or (int(best.hitlag_ticks) > 0 and int(f.hitlag_ticks) == 0):
+			best = f
+	return best
+
+
+func _start_cutscene(causer, victim, kind):
+	if _cutscene != null and _cutscene["causer"] == causer and _cutscene["victim"] == victim:
+		if kind == "dump":
+			_cutscene["kind"] = kind
+			_cutscene["state"] = _state_name(causer)
+		return
+	_cutscene = {"causer": causer, "victim": victim, "kind": kind, "state": _state_name(causer)}
+	if not game.is_ghost and not ReplayManager.resimulating:
+		print("[EMH] cutscene @%d: %s froze %s (%s, %s), holding everyone else" % [
+			game.current_tick, causer.name, victim.name, _state_name(causer), kind])
+
+
+func _cutscene_over(topped):
+	var c = _cutscene["causer"]
+	var v = _cutscene["victim"]
+	if not is_instance_valid(c) or not is_instance_valid(v) or is_down(c):
+		return true
+	if _cutscene["kind"] == "stop":
+		return not topped.has("%s>%s" % [c.name, v.name])
+	return _state_name(c) != _cutscene["state"] or int(v.hitlag_ticks) <= 0
+
+
+func _end_cutscene():
+	if not game.is_ghost and not ReplayManager.resimulating:
+		print("[EMH] cutscene over @%d" % game.current_tick)
+	_cutscene = null
+
+
+# Bystanders sit in hitlag (kept at 2+ so it never runs out mid-cutscene,
+# which would let a hit-cancel window open a turn), and so do their
+# projectiles. They pick up again a tick after the cutscene ends.
+func _hold_bystanders():
+	if _cutscene == null:
+		return
+	var held = []
+	for f in fighters:
+		if not is_instance_valid(f) or is_down(f):
+			continue
+		if f == _cutscene["causer"] or f == _cutscene["victim"]:
+			continue
+		var lag = int(f.hitlag_ticks) + 1
+		f.hitlag_ticks = lag if lag >= 2 else 2
+		held.append(int(f.id))
+	for object in game.active_objects:
+		if is_instance_valid(object) and not object.disabled and int(object.id) in held:
+			object.hitlag_ticks = int(object.hitlag_ticks) + 1
+
+
+func _state_name(f):
+	var st = f.current_state()
+	return str(st.name) if st != null else ""
 
 
 # --- downed fighters and targeting ---

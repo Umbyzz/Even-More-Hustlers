@@ -90,8 +90,9 @@ instead of rewriting it:
 **Manual targeting** (v0.5.0). Homing projectiles and teleport moves aim at
 `opponent`, so letting a player pick their target (instead of nearest enemy)
 redirects those moves for free. How it works:
-- UI: a target button under each side's swap button ("A  P1 > P2", D on the
-  right). Click or A/D cycles through the living enemies of whoever's panel
+- UI: a target button next to each side's swap button ("A  P1 > P2", D on
+  the right), in one row that sits just above the shown panels' Lock In
+  button (it moves with the panel's height). Click or A/D cycles through the living enemies of whoever's panel
   is showing. Disabled once locked in or while busy (mid-move).
 - On lock-in TeamUI writes `extra["emh_target"] = <player number>` into the
   move's `extra` dict. The fighter holds that same dict, vanilla records it
@@ -109,6 +110,19 @@ redirects those moves for free. How it works:
   throw). Nobody retargets mid-throw (`_is_grappling`). Vanilla's own P1-P2
   pass is bound P1<->P2 the same way, since P1 may be aiming at P4.
 Umby will collect example characters/moves to test with.
+
+**Cutscenes** (v0.5.1). Cinematic moves freeze their target by piling
+hitlag on `opponent`. MatchHooks measures hitlag handed out while fighters
+tick (pre_tick → pre_apply_hitboxes for P1/P2, around the extras' ticks for
+P3/P4). Hit resolution happens outside that window, so ordinary hits never
+count. If a fighter gives its target 40+ at once ("dump", vanilla hits top
+out at 25), or tops it up 3 ticks in a row ("stop", a time stop), every
+other living fighter and their projectiles are held in hitlag until it
+ends: dump ends when the causer leaves that state or the target's hitlag
+runs out, stop ends on the first tick it isn't topped up. Ghosts copy the
+running cutscene. The log prints `[EMH] cutscene @tick: P1 froze P2 ...`.
+Hope's Angry Kame beam (after the time-stop charge) is not a cutscene by
+this rule: the target is just being hit, so its teammate can still act.
 
 **Turns.** When any fighter becomes actionable, every fighter gets a turn,
 using vanilla's own rule: the others either act, or get marked
@@ -140,6 +154,16 @@ Checked against Captain (`_FuriousCaptain`) and Hope (`_Goku`):
   their intro and start in Wait/Fall. P1/P2 still play theirs, and extras
   can't open a turn before the first tick vanilla opened one
   (`match_data.emh.first_turn_tick`), so the intro always finishes first.
+- **Intros can switch stance.** Hope's Start state has
+  `change_stance_to = "Intro"` and only its last frame sets `"Normal"`.
+  Most states default to `allowed_stances_string = "Normal"`, so an extra
+  that skipped its intro only had the few "All" moves. `_skip_intro` now
+  restores the stance the fighter had before `init()`.
+- **Cutscenes freeze only `opponent`.** Hope's Saiya Storm adds 74 hitlag
+  to `opponent` (and freezes every projectile), the Angry Kame finisher
+  600, and its time stops add +1 per tick. Bystanders kept acting and
+  opening turns, and P3's Kamehameha ended while its beam was still frozen
+  (Kame Fire's `_exit` disables the beam). Fix: see "Cutscenes" below.
 - **Requirement:** P3/P4 UI must exist under the same names and node types
   vanilla uses for P1/P2: `%P3ActionButtons` (a real, initialized
   ActionButtons with `.buttons`), `TopBar/P3Portrait` + `%P3Portrait`, and
@@ -233,6 +257,10 @@ brace, initiative, and P1/P2 ActionButtons).
      the thrower and victim locked onto each other, which fixes grabs
      animating against the wrong fighter. The per-turn log shows targets
      (`P1>P4`), and `replay_dump.py --turns` shows picks (`Move>P4`).
+   - v0.5.1 (testing): extras start in their normal stance (full move list
+     on turn one), cutscenes hold everyone else (fixes P3's Kamehameha
+     during P1's Saiya Storm), swap + target buttons moved off Lock In.
+     Replays saved on v0.5.0 won't play back the same.
    - Team-aware combo scaling: dropped for now (vanilla DI handles long
      combos).
 5. **Modes and character select:** FFA vs teams, 2-4 players, a pick for every

@@ -13,7 +13,7 @@ extends Node
 #   F7  toggles team damage (friendly fire) for the next match.
 
 const MOD_NAME = "EvenMoreHustlers"
-const MOD_VERSION = "0.5.0"
+const MOD_VERSION = "0.5.1"
 const TESTED_VERSIONS = ["1.10.0"]
 const TOGGLE_KEY = KEY_F8
 const FRIENDLY_FIRE_KEY = KEY_F7
