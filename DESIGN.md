@@ -124,8 +124,17 @@ Angry Kame beam after its time-stop charge is held too (Umby's call: keeps
 it fair). Held fighters are invulnerable, and their own hitboxes and
 projectiles get temporary "already hit everyone" marks, cleared and
 re-added each tick, so nobody hits or gets hit while they can't move.
-Ghosts copy the running cutscene, the held flags and the marks. The log
-prints `[EMH] cutscene @tick: P1 froze P2 ...` and `cutscene over @tick`.
+Ghosts copy the running cutscenes, the held flags and the marks. The log
+prints `[EMH] cutscene @tick: P1 froze P2 ...` and `cutscene over @tick: P1`.
+
+v0.5.2: several cutscenes can run at once (one per causer), and nobody
+who is ulting (current state has `super_level_ > 0`) gets held. Found with
+all four ulting on the same turn: Hope's Saiya Storm freezes at frame 11,
+Delta's Transform only around frame 22, so the storm held both Transforms
+mid-startup and won for free (and P1/P3 storming together held each other,
+or flip-flopped every tick with two Angry Kames). Now each ult only freezes
+what its own character freezes (its target), same as a 1v1; EMH only holds
+fighters who are neither in a cutscene nor ulting.
 
 **Turns.** When any fighter becomes actionable, every fighter gets a turn,
 using vanilla's own rule: the others either act, or get marked

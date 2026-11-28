@@ -47,7 +47,7 @@ var _vanilla_pair = null   # P1-P2 binding while vanilla resolves their hits
 var _ghost_synced = false
 var _camera_focus = null
 var _base_stances = {}     # id -> stance before init, see _skip_intro
-var _cutscene = null       # {causer, victim, kind, state} while one plays
+var _cutscenes = []        # [{causer, victim, kind, state}], one per causer
 var _freeze_streaks = {}   # "P1>P2" -> ticks in a row P1 topped up P2's hitlag
 var _hitlag_snap = {}      # fighter name -> hitlag at the start of the tick
 var _held = {}             # held fighter name -> its invulnerable flag before
@@ -298,12 +298,14 @@ func _sync_ghost():
 	_freeze_streaks = real_hooks._freeze_streaks.duplicate()
 	_held = real_hooks._held.duplicate()
 	_held_marks = _ghost_marks(real_hooks._held_marks)
-	var c = real_hooks._cutscene
-	if c is Dictionary and is_instance_valid(c["causer"]) and is_instance_valid(c["victim"]):
+	_cutscenes = []
+	for c in real_hooks._cutscenes:
+		if not is_instance_valid(c["causer"]) or not is_instance_valid(c["victim"]):
+			continue
 		var gc = game.objs_map.get(c["causer"].name)
 		var gv = game.objs_map.get(c["victim"].name)
 		if is_instance_valid(gc) and is_instance_valid(gv):
-			_cutscene = {"causer": gc, "victim": gv, "kind": c["kind"], "state": c["state"]}
+			_cutscenes.append({"causer": gc, "victim": gv, "kind": c["kind"], "state": c["state"]})
 
 
 # Vanilla has just ticked p1/p2 and pushed them apart. Tick the extras at the
@@ -498,6 +500,12 @@ func object_spawned(obj):
 # held too. Ordinary hits don't count: their hitlag comes from hit
 # resolution, which happens after we measure.
 #
+# Several can run at once (one per causer). Nobody who is ulting gets held:
+# with all four ulting together, the ult whose freeze happens to fire first
+# used to hold everyone else's ult mid-startup and win for free. Now each
+# ult only freezes what its own character freezes (its target), same as a
+# 1v1, and EMH holds just the fighters doing neither.
+#
 # Starts on either:
 #   "dump": CUTSCENE_HITLAG+ added at once
 #   "stop": hitlag added three ticks in a row (a time stop; vanilla only ever
@@ -557,14 +565,20 @@ func _track_cutscene(windows):
 	for key in topped:
 		streaks[key] = int(_freeze_streaks.get(key, 0)) + 1
 	_freeze_streaks = streaks
-	if _cutscene != null and _cutscene_over():
-		var c = _cutscene["causer"]
-		var v = _cutscene["victim"]
+	var still = []
+	for cs in _cutscenes:
+		if not _cutscene_over(cs):
+			still.append(cs)
+			continue
+		var c = cs["causer"]
+		var v = cs["victim"]
 		if is_instance_valid(c) and is_instance_valid(v) and not is_down(c) \
 				and freezing.has("%s>%s" % [c.name, v.name]):
-			_cutscene["state"] = _state_name(c)
-		else:
-			_end_cutscene()
+			cs["state"] = _state_name(c)
+			still.append(cs)
+		elif not game.is_ghost and not ReplayManager.resimulating:
+			print("[EMH] cutscene over @%d: %s" % [game.current_tick, c.name if is_instance_valid(c) else "?"])
+	_cutscenes = still
 
 
 # Who froze `victim`: a fighter that ticked in the same window and is aiming
@@ -584,32 +598,39 @@ func _freeze_causer(victim, ticked):
 
 
 func _start_cutscene(causer, victim, kind):
-	if _cutscene != null and _cutscene["causer"] == causer and _cutscene["victim"] == victim:
-		if kind == "dump":
-			_cutscene["kind"] = kind
-			_cutscene["state"] = _state_name(causer)
+	for cs in _cutscenes:
+		if cs["causer"] != causer:
+			continue
+		if cs["victim"] != victim or kind == "dump":
+			cs["victim"] = victim
+			cs["kind"] = kind
+			cs["state"] = _state_name(causer)
 		return
-	_cutscene = {"causer": causer, "victim": victim, "kind": kind, "state": _state_name(causer)}
+	_cutscenes.append({"causer": causer, "victim": victim, "kind": kind, "state": _state_name(causer)})
 	if not game.is_ghost and not ReplayManager.resimulating:
-		print("[EMH] cutscene @%d: %s froze %s (%s, %s), holding everyone else" % [
+		print("[EMH] cutscene @%d: %s froze %s (%s, %s)" % [
 			game.current_tick, causer.name, victim.name, _state_name(causer), kind])
 
 
-# The move that started the cutscene is over.
-func _cutscene_over():
-	var c = _cutscene["causer"]
-	var v = _cutscene["victim"]
+# The move that started this cutscene is over.
+func _cutscene_over(cs):
+	var c = cs["causer"]
+	var v = cs["victim"]
 	if not is_instance_valid(c) or not is_instance_valid(v) or is_down(c):
 		return true
 	if c.state_interruptable:
 		return true
-	return _state_name(c) != _cutscene["state"]
+	return _state_name(c) != cs["state"]
 
 
-func _end_cutscene():
-	if not game.is_ghost and not ReplayManager.resimulating:
-		print("[EMH] cutscene over @%d" % game.current_tick)
-	_cutscene = null
+# Mid-super: the current move has a super level (Saiya Storm 4, Angry Kame 5,
+# Delta's Transform 6).
+func _is_ulting(f):
+	var st = f.current_state()
+	if st == null:
+		return false
+	var level = st.get("super_level_")
+	return level != null and int(level) > 0
 
 
 # Bystanders sit in hitlag (kept at 2+ so it never runs out mid-cutscene,
@@ -623,11 +644,16 @@ func _hold_bystanders():
 	_clear_held_marks()
 	var held_now = {}
 	var held_ids = []
-	if _cutscene != null:
+	if not _cutscenes.empty():
+		var involved = {}
+		for cs in _cutscenes:
+			for f in [cs["causer"], cs["victim"]]:
+				if is_instance_valid(f):
+					involved[f.name] = true
 		for f in fighters:
 			if not is_instance_valid(f) or is_down(f):
 				continue
-			if f == _cutscene["causer"] or f == _cutscene["victim"]:
+			if involved.has(f.name) or _is_ulting(f):
 				continue
 			if not _held.has(f.name):
 				_held[f.name] = bool(f.invulnerable)
