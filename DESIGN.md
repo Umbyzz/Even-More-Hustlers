@@ -221,6 +221,10 @@ brace, initiative, and P1/P2 ActionButtons).
   you further the longer a combo runs (Umby's call).
 - No in-world marker for who's targeting whom yet; only the target buttons
   and the ghost preview show it.
+- Freezes from simultaneous cutscenes on the same target add up (both
+  Hopes storming P2 on the same tick gave it 148 hitlag instead of 74). A
+  cap (wait only as long as the longest) was considered and parked: all
+  four ulting together is rare (Umby's call).
 - Replays saved from a 2v2 match will play wrong for people without the mod.
 - **Mod characters that look up their own UI by player number crash as
   P3/P4.** Example: Captain asks for `/root/Main/%P3ActionButtons`, which
